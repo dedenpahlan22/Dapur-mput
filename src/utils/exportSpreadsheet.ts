@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type { Expense, Order, Sheet } from '../types/mputpos';
+import type { Expense, OperationalExpense, Order, Sheet } from '../types/mputpos';
 import { formatRp, formatTimeShort } from './format';
 
 function formatOrderItemsSummary(order: Order): string {
@@ -138,7 +138,8 @@ export async function exportSheetToExcel(
   sheet: Sheet,
   orders: Order[],
   expenses: Expense[],
-  storeName = 'MputPos'
+  storeName = 'MputPos',
+  operationalExpenses: OperationalExpense[] = []
 ): Promise<'native-shared' | 'downloaded'> {
   const wb = XLSX.utils.book_new();
 
@@ -150,6 +151,7 @@ export async function exportSheetToExcel(
     'Daftar Pesanan': formatOrderItemsSummary(order),
     Keterangan: order.notes || '-',
     'Status Bayar': order.isPaid ? 'Sudah Bayar' : 'Belum Bayar',
+    'Status Proses': order.isProcessed ? 'Sudah Proses' : 'Belum Proses',
     'Total (Rp)': order.totalAmount,
     Waktu: formatTimeShort(order.createdAt),
   }));
@@ -167,6 +169,7 @@ export async function exportSheetToExcel(
     'Daftar Pesanan': `${orders.length} pesanan`,
     Keterangan: `Lunas: ${formatRp(paidRevenue)} | Belum: ${formatRp(unpaidRevenue)}`,
     'Status Bayar': '',
+    'Status Proses': '',
     'Total (Rp)': grossRevenue,
     Waktu: '',
   });
@@ -178,6 +181,7 @@ export async function exportSheetToExcel(
     { wch: 14 },
     { wch: 42 },
     { wch: 24 },
+    { wch: 14 },
     { wch: 14 },
     { wch: 14 },
     { wch: 10 },
@@ -208,7 +212,12 @@ export async function exportSheetToExcel(
   XLSX.utils.book_append_sheet(wb, wsPrep, 'Rekap Menu');
 
   // Sheet 3: Modal & Omset
-  const totalCost = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalIngredientCost = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalOperationalCost = operationalExpenses.reduce(
+    (sum, e) => sum + e.amount,
+    0
+  );
+  const totalCost = totalIngredientCost + totalOperationalCost;
   const netProfit = grossRevenue - totalCost;
   const financeRows = [
     ...expenses.map((exp, idx) => ({
@@ -217,12 +226,24 @@ export async function exportSheetToExcel(
       'Takaran / Catatan': exp.unitNote || '-',
       'Biaya Modal (Rp)': exp.amount,
     })),
+    ...operationalExpenses.map((op, idx) => ({
+      No: expenses.length + idx + 1,
+      'Nama Bahan / Pengeluaran': `[Pengeluaran] ${op.title}`,
+      'Takaran / Catatan': `${op.expenseDate}${op.notes ? ` · ${op.notes}` : ''}`,
+      'Biaya Modal (Rp)': op.amount,
+    })),
     { No: '', 'Nama Bahan / Pengeluaran': '', 'Takaran / Catatan': '', 'Biaya Modal (Rp)': '' },
     {
       No: '',
       'Nama Bahan / Pengeluaran': 'TOTAL MODAL BAHAN',
       'Takaran / Catatan': '',
-      'Biaya Modal (Rp)': totalCost,
+      'Biaya Modal (Rp)': totalIngredientCost,
+    },
+    {
+      No: '',
+      'Nama Bahan / Pengeluaran': 'TOTAL PENGELUARAN LAINNYA',
+      'Takaran / Catatan': '',
+      'Biaya Modal (Rp)': totalOperationalCost,
     },
     {
       No: '',
@@ -272,6 +293,7 @@ export async function exportSheetToCSV(
     'Daftar Pesanan',
     'Keterangan',
     'Status Bayar',
+    'Status Proses',
     'Total Harga',
     'Waktu',
   ];
@@ -291,6 +313,7 @@ export async function exportSheetToCSV(
         formatOrderItemsSummary(order),
         order.notes || '-',
         order.isPaid ? 'Sudah Bayar' : 'Belum Bayar',
+        order.isProcessed ? 'Sudah Proses' : 'Belum Proses',
         order.totalAmount,
         formatTimeShort(order.createdAt),
       ]
@@ -329,11 +352,12 @@ export function buildWhatsAppSummary(
 ): string {
   const total = orders.reduce((s, o) => s + o.totalAmount, 0);
   const paidCount = orders.filter((o) => o.isPaid).length;
+  const processedCount = orders.filter((o) => Boolean(o.isProcessed)).length;
   const prep = buildMenuPrepSummary(orders);
 
   const lines: string[] = [
     `*${storeName} — ${sheet.name}*`,
-    `Total Pesanan: ${orders.length} (${paidCount} Lunas)`,
+    `Total Pesanan: ${orders.length} (${paidCount} Lunas, ${processedCount} Sudah Proses)`,
     `Total Omset: ${formatRp(total)}`,
     '',
     '*Rekap Menu:*',
@@ -342,7 +366,7 @@ export function buildWhatsAppSummary(
     '*Daftar Pemesan:*',
     ...orders.map(
       (o, i) =>
-        `${i + 1}. ${o.customerName} [${o.areaName}] - ${formatOrderItemsSummary(o)} (${formatRp(o.totalAmount)}) [${o.isPaid ? 'LUNAS' : 'BELUM BAYAR'}]${o.notes ? ` | Cat: ${o.notes}` : ''}`
+        `${i + 1}. ${o.customerName} [${o.areaName}] - ${formatOrderItemsSummary(o)} (${formatRp(o.totalAmount)}) [${o.isPaid ? 'LUNAS' : 'BELUM BAYAR'} | ${o.isProcessed ? 'PROSES' : 'BELUM PROSES'}]${o.notes ? ` | Cat: ${o.notes}` : ''}`
     ),
   ];
 

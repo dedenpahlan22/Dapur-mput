@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ChefHat,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  Link2,
   MapPin,
   Pencil,
   Plus,
@@ -22,6 +28,8 @@ import {
 } from '../utils/exportSpreadsheet';
 import { formatRp, formatTimeShort } from '../utils/format';
 import { OrderFormModal } from './OrderFormModal';
+import { ShareOrderLinkModal } from './ShareOrderLinkModal';
+import { SheetSelectDropdown } from './SheetSelectDropdown';
 
 export const OrdersView: React.FC = () => {
   const {
@@ -30,21 +38,49 @@ export const OrdersView: React.FC = () => {
     areas,
     orders,
     expenses,
+    operationalExpenses,
     activeSheetId,
     setActiveSheetId,
     createSheet,
     renameSheet,
     toggleOrderPaid,
+    toggleOrderProcessed,
     deleteOrder,
   } = useStore();
 
+  const [sheetScope, setSheetScope] = useState<'active' | 'all'>('active');
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
+  const [processFilter, setProcessFilter] = useState<'all' | 'unprocessed' | 'processed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showControls, setShowControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('mputpos_orders_controls_visible');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleControlsVisible = () => {
+    setShowControls((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mputpos_orders_controls_visible', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Order form modal
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+
+  // Share link modal
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   // Sheet create / rename modal
   const [sheetModalMode, setSheetModalMode] = useState<'create' | 'rename' | null>(null);
@@ -69,15 +105,36 @@ export const OrdersView: React.FC = () => {
     [sheets, activeSheetId]
   );
 
-  const sheetOrders = useMemo(
-    () => orders.filter((o) => o.sheetId === activeSheet?.id),
-    [orders, activeSheet]
-  );
+  const sheetNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sheets) {
+      map.set(s.id, s.name);
+    }
+    return map;
+  }, [sheets]);
 
-  const sheetExpenses = useMemo(
-    () => expenses.filter((e) => e.sheetId === activeSheet?.id),
-    [expenses, activeSheet]
-  );
+  const orderCountBySheet = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const o of orders) {
+      counts[o.sheetId] = (counts[o.sheetId] || 0) + 1;
+    }
+    return counts;
+  }, [orders]);
+
+  const sheetOrders = useMemo(() => {
+    if (sheetScope === 'all') return orders;
+    return orders.filter((o) => o.sheetId === activeSheet?.id);
+  }, [orders, sheetScope, activeSheet]);
+
+  const sheetExpenses = useMemo(() => {
+    if (sheetScope === 'all') return expenses;
+    return expenses.filter((e) => e.sheetId === activeSheet?.id);
+  }, [expenses, sheetScope, activeSheet]);
+
+  const sheetOpExpenses = useMemo(() => {
+    if (sheetScope === 'all') return operationalExpenses;
+    return operationalExpenses.filter((e) => e.sheetId === activeSheet?.id);
+  }, [operationalExpenses, sheetScope, activeSheet]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -85,6 +142,9 @@ export const OrdersView: React.FC = () => {
       if (selectedAreaId !== 'ALL' && o.areaId !== selectedAreaId) return false;
       if (paymentFilter === 'paid' && !o.isPaid) return false;
       if (paymentFilter === 'unpaid' && o.isPaid) return false;
+      const isProc = Boolean(o.isProcessed);
+      if (processFilter === 'processed' && !isProc) return false;
+      if (processFilter === 'unprocessed' && isProc) return false;
       if (q) {
         const matchName = o.customerName.toLowerCase().includes(q);
         const matchNotes = (o.notes || '').toLowerCase().includes(q);
@@ -95,21 +155,36 @@ export const OrdersView: React.FC = () => {
       }
       return true;
     });
-  }, [sheetOrders, selectedAreaId, paymentFilter, searchQuery]);
+  }, [sheetOrders, selectedAreaId, paymentFilter, processFilter, searchQuery]);
 
   const sheetStats = useMemo(() => {
     const target = filteredOrders;
     const total = target.reduce((s, o) => s + o.totalAmount, 0);
-    const paidTotal = target
-      .filter((o) => o.isPaid)
-      .reduce((s, o) => s + o.totalAmount, 0);
-    const unpaidCount = target.filter((o) => !o.isPaid).length;
+    const paidOrders = target.filter((o) => o.isPaid);
+    const paidTotal = paidOrders.reduce((s, o) => s + o.totalAmount, 0);
+    const paidCount = paidOrders.length;
+    const unpaidCount = target.length - paidCount;
+    const unprocessedOrders = target.filter((o) => !o.isProcessed);
+    const processedOrders = target.filter((o) => Boolean(o.isProcessed));
+    const unprocessedPortions = unprocessedOrders.reduce(
+      (sum, o) => sum + o.items.reduce((s, it) => s + it.qty, 0),
+      0
+    );
+    const processedPortions = processedOrders.reduce(
+      (sum, o) => sum + o.items.reduce((s, it) => s + it.qty, 0),
+      0
+    );
     return {
       count: target.length,
       total,
+      paidCount,
       paidTotal,
       unpaidTotal: total - paidTotal,
       unpaidCount,
+      unprocessedCount: unprocessedOrders.length,
+      processedCount: processedOrders.length,
+      unprocessedPortions,
+      processedPortions,
     };
   }, [filteredOrders]);
 
@@ -143,6 +218,7 @@ export const OrdersView: React.FC = () => {
     try {
       if (sheetModalMode === 'create') {
         await createSheet(sheetNameInput.trim(), sheetDateInput.trim());
+        setSheetScope('active');
       } else if (sheetModalMode === 'rename' && activeSheet) {
         await renameSheet(
           activeSheet.id,
@@ -156,10 +232,18 @@ export const OrdersView: React.FC = () => {
     }
   };
 
+  const exportTargetSheet = useMemo(() => {
+    if (!activeSheet) return null;
+    if (sheetScope === 'all') {
+      return { ...activeSheet, name: 'Semua Sheet', dateLabel: '' };
+    }
+    return activeSheet;
+  }, [activeSheet, sheetScope]);
+
   const handleCopySummary = async () => {
-    if (!activeSheet) return;
+    if (!exportTargetSheet) return;
     const text = buildWhatsAppSummary(
-      activeSheet,
+      exportTargetSheet,
       filteredOrders,
       store?.storeName || 'MputPos'
     );
@@ -172,18 +256,94 @@ export const OrdersView: React.FC = () => {
     }
   };
 
+  const activeFilterCount =
+    (sheetScope === 'all' ? 1 : 0) +
+    (selectedAreaId !== 'ALL' ? 1 : 0) +
+    (paymentFilter !== 'all' ? 1 : 0) +
+    (processFilter !== 'all' ? 1 : 0) +
+    (searchQuery.trim() ? 1 : 0);
+
   return (
     <div className="space-y-4">
-      {/* Top Toolbar: Sheet Switcher + Export + New Order */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      {/* Compact Show / Hide Bar for Sheet Switcher, Actions & Filters */}
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <SheetSelectDropdown
+            sheets={sheets}
+            selectedSheetId={
+              sheetScope === 'all' ? 'ALL' : activeSheet?.id || ''
+            }
+            onSelectSheet={(id) => {
+              if (id === 'ALL') {
+                setSheetScope('all');
+              } else {
+                setSheetScope('active');
+                setActiveSheetId(id);
+              }
+            }}
+            allowAll
+            allLabel="Semua Sheet"
+            variant="dark"
+            countBySheet={orderCountBySheet}
+            totalAllCount={orders.length}
+            countSuffix="pesanan"
+          />
+          {activeFilterCount > 0 && (
+            <span className="rounded-lg bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 border border-orange-200 shrink-0">
+              {activeFilterCount} filter
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleControlsVisible}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors shrink-0 min-h-[34px]"
+        >
+          {showControls ? (
+            <>
+              <EyeOff className="h-3.5 w-3.5" />
+              <span>Sembunyikan</span>
+              <ChevronUp className="h-3.5 w-3.5" />
+            </>
+          ) : (
+            <>
+              <Eye className="h-3.5 w-3.5" />
+              <span>Tampilkan Sheet & Filter</span>
+              <ChevronDown className="h-3.5 w-3.5" />
+            </>
+          )}
+        </button>
+      </div>
+
+      {showControls && (
+        <div className="space-y-4">
+          {/* Top Toolbar: Sheet Switcher + Share Link + Export + New Order */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => setSheetScope('all')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+              sheetScope === 'all'
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <span>Semua Sheet</span>
+          </button>
+
           {sheets.map((sheet) => {
-            const isActive = sheet.id === activeSheet?.id;
+            const isActive =
+              sheetScope === 'active' && sheet.id === activeSheet?.id;
             return (
               <button
                 key={sheet.id}
                 type="button"
-                onClick={() => setActiveSheetId(sheet.id)}
+                onClick={() => {
+                  setSheetScope('active');
+                  setActiveSheetId(sheet.id);
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
                   isActive
                     ? 'bg-slate-900 text-white'
@@ -195,7 +355,7 @@ export const OrdersView: React.FC = () => {
             );
           })}
 
-          {activeSheet && (
+          {activeSheet && sheetScope === 'active' && (
             <button
               type="button"
               onClick={openRenameSheetModal}
@@ -217,14 +377,23 @@ export const OrdersView: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-700 hover:bg-orange-100 whitespace-nowrap min-h-[42px]"
+          >
+            <Link2 className="h-4 w-4 shrink-0" />
+            <span>Link Pelanggan</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setExportModalOpen(true)}
             className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap min-h-[42px]"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>Ekspor Spreadsheet</span>
+            <span>Ekspor</span>
           </button>
 
           <button
@@ -238,9 +407,9 @@ export const OrdersView: React.FC = () => {
         </div>
       </div>
 
-      {/* Filters Row: Search + Area Filter + Payment Filter */}
+      {/* Filters Row: Search + Payment Filter + Process Filter + Area Filter */}
       <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 space-y-3">
-        <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="flex flex-col lg:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -252,40 +421,80 @@ export const OrdersView: React.FC = () => {
             />
           </div>
 
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('all')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
-                paymentFilter === 'all'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Semua
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('unpaid')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
-                paymentFilter === 'unpaid'
-                  ? 'bg-white text-rose-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Belum Bayar
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentFilter('paid')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
-                paymentFilter === 'paid'
-                  ? 'bg-white text-emerald-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Lunas
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Payment Filter */}
+            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPaymentFilter('all')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  paymentFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semua Bayar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentFilter('unpaid')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  paymentFilter === 'unpaid'
+                    ? 'bg-white text-rose-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Belum Bayar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentFilter('paid')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  paymentFilter === 'paid'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lunas
+              </button>
+            </div>
+
+            {/* Process Status Filter */}
+            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setProcessFilter('all')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  processFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semua Proses
+              </button>
+              <button
+                type="button"
+                onClick={() => setProcessFilter('unprocessed')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  processFilter === 'unprocessed'
+                    ? 'bg-white text-amber-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Belum Proses
+              </button>
+              <button
+                type="button"
+                onClick={() => setProcessFilter('processed')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
+                  processFilter === 'processed'
+                    ? 'bg-white text-sky-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sudah Proses
+              </button>
+            </div>
           </div>
         </div>
 
@@ -322,9 +531,11 @@ export const OrdersView: React.FC = () => {
           ))}
         </div>
       </div>
+        </div>
+      )}
 
       {/* Compact Sheet Summary Strip */}
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5">
         <div className="rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3">
           <p className="text-[11px] font-medium text-slate-500">Pesanan</p>
           <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-slate-900 tabular-nums">
@@ -338,9 +549,29 @@ export const OrdersView: React.FC = () => {
           </p>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3">
+          <p className="text-[11px] font-medium text-slate-500">Sudah Bayar</p>
+          <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-emerald-600 tabular-nums truncate">
+            {sheetStats.paidCount} ({formatRp(sheetStats.paidTotal)})
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3">
           <p className="text-[11px] font-medium text-slate-500">Belum Bayar</p>
           <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-rose-600 tabular-nums truncate">
             {sheetStats.unpaidCount} ({formatRp(sheetStats.unpaidTotal)})
+          </p>
+        </div>
+        <div className="col-span-2 lg:col-span-1 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3">
+          <p className="text-[11px] font-medium text-slate-500">
+            Status Proses
+          </p>
+          <p className="mt-0.5 font-mono text-sm sm:text-base font-bold text-slate-900 tabular-nums truncate">
+            <span className="text-amber-700">
+              {sheetStats.unprocessedPortions} blm
+            </span>{' '}
+            ·{' '}
+            <span className="text-sky-700">
+              {sheetStats.processedPortions} sdh
+            </span>
           </p>
         </div>
       </div>
@@ -349,10 +580,16 @@ export const OrdersView: React.FC = () => {
       {filteredOrders.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 sm:p-12 text-center">
           <p className="font-display text-base font-bold text-slate-800">
-            Belum ada pesanan di {activeSheet?.name || 'sheet ini'}
+            Belum ada pesanan di{' '}
+            {sheetScope === 'all'
+              ? 'semua sheet'
+              : activeSheet?.name || 'sheet ini'}
           </p>
           <p className="mt-1 text-sm text-slate-500 max-w-md mx-auto">
-            {searchQuery || selectedAreaId !== 'ALL' || paymentFilter !== 'all'
+            {searchQuery ||
+            selectedAreaId !== 'ALL' ||
+            paymentFilter !== 'all' ||
+            processFilter !== 'all'
               ? 'Tidak ada pesanan yang cocok dengan filter saat ini.'
               : 'Tekan tombol Catat Pesanan untuk mulai mencatat order pelanggan.'}
           </p>
@@ -367,151 +604,213 @@ export const OrdersView: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {filteredOrders.map((order) => (
-            <article
-              key={order.id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 transition-colors hover:border-slate-300"
-            >
-              <div>
-                {/* Header: Customer Name + Unboxed Metadata + Payment Toggle */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
-                      {order.customerName}
-                    </h3>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                      <span className="font-medium text-slate-700">
-                        {order.areaName}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{order.items.reduce((s, i) => s + i.qty, 0)} porsi</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatTimeShort(order.createdAt)}</span>
+          {filteredOrders.map((order) => {
+            const isProcessed = Boolean(order.isProcessed);
+            return (
+              <article
+                key={order.id}
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 transition-colors ${
+                  isProcessed
+                    ? 'border-sky-200/90 hover:border-sky-300'
+                    : 'border-slate-200/90 hover:border-slate-300'
+                }`}
+              >
+                <div>
+                  {/* Header: Customer Name + Unboxed Metadata */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="font-display text-base font-bold text-slate-900 truncate">
+                          {order.customerName}
+                        </h3>
+                        {order.source === 'customer' && (
+                          <span className="rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-700 shrink-0">
+                            Link
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        {sheetScope === 'all' && (
+                          <>
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                              {sheetNameMap.get(order.sheetId) || 'Sheet'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
+                        <span className="font-medium text-slate-700">
+                          {order.areaName}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {order.items.reduce((s, i) => s + i.qty, 0)} porsi
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatTimeShort(order.createdAt)}</span>
+                      </div>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleOrderPaid(order.id, !order.isPaid)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
-                      order.isPaid
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                        : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                    }`}
-                    title="Ketuk untuk ubah status bayar"
-                  >
-                    {order.isPaid ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        <span>Sudah Bayar</span>
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="h-3.5 w-3.5 shrink-0" />
-                        <span>Belum Bayar</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* Ordered Items */}
-                <ul className="mt-3.5 divide-y divide-slate-100 border-t border-slate-100">
-                  {order.items.map((item, idx) => {
-                    const optionText = [
-                      item.variantName,
-                      ...(item.addonNames || []),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-
-                    return (
-                      <li
-                        key={item.lineId || idx}
-                        className="flex items-start justify-between gap-2 py-2 text-sm"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-medium text-slate-800">
-                            <span className="font-mono font-bold text-orange-600 tabular-nums mr-1.5">
-                              {item.qty}x
-                            </span>
-                            {item.menuName}
-                          </p>
-                          {optionText && (
-                            <p className="text-xs text-slate-500 pl-6">
-                              {optionText}
-                            </p>
-                          )}
-                        </div>
-                        <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums shrink-0 pt-0.5">
-                          {formatRp(item.subtotal)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                {/* Order Notes */}
-                {order.notes && (
-                  <p className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    <span className="font-semibold text-slate-700">Catatan: </span>
-                    {order.notes}
-                  </p>
-                )}
-              </div>
-
-              {/* Footer: Total + Actions */}
-              <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <div>
-                  <span className="text-[11px] text-slate-400 block">Total</span>
-                  <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">
-                    {formatRp(order.totalAmount)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEditOrder(order)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>Edit / Tambah</span>
-                  </button>
-
-                  {confirmDeleteId === order.id ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await deleteOrder(order.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700 min-h-[38px]"
-                      >
-                        Yakin Hapus
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 min-h-[38px]"
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  ) : (
+                  {/* Two Quick Status Toggles: Bayar & Proses */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(order.id)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      aria-label="Hapus pesanan"
+                      onClick={() => {
+                        toggleOrderPaid(order.id, !order.isPaid).catch(() => {});
+                      }}
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[36px] ${
+                        order.isPaid
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+                      }`}
+                      title="Ketuk untuk ubah status bayar"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      {order.isPaid ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Sudah Bayar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Belum Bayar</span>
+                        </>
+                      )}
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleOrderProcessed(order.id, !isProcessed).catch(() => {});
+                      }}
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[36px] ${
+                        isProcessed
+                          ? 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                      }`}
+                      title="Ketuk untuk tandai sudah diproses (otomatis potong stok tahu)"
+                    >
+                      {isProcessed ? (
+                        <>
+                          <ChefHat className="h-3.5 w-3.5 shrink-0" />
+                          <span>Sudah Proses</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Belum Proses</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Ordered Items */}
+                  <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+                    {order.items.map((item, idx) => {
+                      const optionText = [
+                        item.variantName,
+                        ...(item.addonNames || []),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <li
+                          key={item.lineId || idx}
+                          className="flex items-start justify-between gap-2 py-2 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium text-slate-800">
+                              <span className="font-mono font-bold text-orange-600 tabular-nums mr-1.5">
+                                {item.qty}x
+                              </span>
+                              {item.menuName}
+                            </p>
+                            {optionText && (
+                              <p className="text-xs text-slate-500 pl-6">
+                                {optionText}
+                              </p>
+                            )}
+                          </div>
+                          <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums shrink-0 pt-0.5">
+                            {formatRp(item.subtotal)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {/* Order Notes */}
+                  {order.notes && (
+                    <p className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-700">
+                        Catatan:{' '}
+                      </span>
+                      {order.notes}
+                    </p>
                   )}
                 </div>
-              </div>
-            </article>
-          ))}
+
+                {/* Footer: Total + Actions */}
+                <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <div>
+                    <span className="text-[11px] text-slate-400 block">
+                      Total
+                    </span>
+                    <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">
+                      {formatRp(order.totalAmount)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditOrder(order)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[38px]"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Edit / Tambah</span>
+                    </button>
+
+                    {confirmDeleteId === order.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await deleteOrder(order.id);
+                              setConfirmDeleteId(null);
+                            } catch {
+                              setConfirmDeleteId(null);
+                            }
+                          }}
+                          className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700 min-h-[38px]"
+                        >
+                          Yakin Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 min-h-[38px]"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(order.id)}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        aria-label="Hapus pesanan"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -520,6 +819,12 @@ export const OrdersView: React.FC = () => {
         isOpen={orderModalOpen}
         editingOrder={editingOrder}
         onClose={() => setOrderModalOpen(false)}
+      />
+
+      {/* Share Order Link Modal */}
+      <ShareOrderLinkModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
       />
 
       {/* Sheet Create / Rename Modal */}
@@ -600,7 +905,7 @@ export const OrdersView: React.FC = () => {
       )}
 
       {/* Export Spreadsheet Modal */}
-      {exportModalOpen && activeSheet && (
+      {exportModalOpen && exportTargetSheet && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4"
           onClick={() => setExportModalOpen(false)}
@@ -616,7 +921,11 @@ export const OrdersView: React.FC = () => {
                   Ekspor ke Spreadsheet
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Sheet: <strong className="text-slate-700">{activeSheet.name}</strong> ({filteredOrders.length} pesanan)
+                  Sheet:{' '}
+                  <strong className="text-slate-700">
+                    {exportTargetSheet.name}
+                  </strong>{' '}
+                  ({filteredOrders.length} pesanan)
                 </p>
               </div>
               <button
@@ -649,10 +958,11 @@ export const OrdersView: React.FC = () => {
                   setExportingType('xlsx');
                   try {
                     const res = await exportSheetToExcel(
-                      activeSheet,
+                      exportTargetSheet,
                       filteredOrders,
                       sheetExpenses,
-                      store?.storeName || 'MputPos'
+                      store?.storeName || 'MputPos',
+                      sheetOpExpenses
                     );
                     setExportFeedback({
                       type: 'ok',
@@ -696,7 +1006,7 @@ export const OrdersView: React.FC = () => {
                   setExportingType('csv');
                   try {
                     const res = await exportSheetToCSV(
-                      activeSheet,
+                      exportTargetSheet,
                       filteredOrders,
                       store?.storeName || 'MputPos'
                     );
@@ -741,7 +1051,9 @@ export const OrdersView: React.FC = () => {
               >
                 <div>
                   <p className="text-sm font-bold text-slate-900">
-                    {copiedSummary ? 'Tersalin ke Clipboard!' : 'Salin Rekap WhatsApp'}
+                    {copiedSummary
+                      ? 'Tersalin ke Clipboard!'
+                      : 'Salin Rekap WhatsApp'}
                   </p>
                   <p className="text-xs text-slate-500">
                     Rekap jumlah porsi & daftar pesanan siap kirim

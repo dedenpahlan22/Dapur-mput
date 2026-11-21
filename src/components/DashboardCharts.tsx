@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import type { Expense, Order, Sheet } from '../types/mputpos';
+import type {
+  Expense,
+  OperationalExpense,
+  Order,
+  Sheet,
+} from '../types/mputpos';
 import { formatRp } from '../utils/format';
 
 interface DashboardChartsProps {
@@ -8,8 +13,10 @@ interface DashboardChartsProps {
   sheets: Sheet[];
   allOrders: Order[];
   allExpenses: Expense[];
+  allOperationalExpenses: OperationalExpense[];
   scopedOrders: Order[];
   scopedExpenses: Expense[];
+  scopedOperationalExpenses: OperationalExpense[];
 }
 
 const DONUT_COLORS = [
@@ -40,8 +47,10 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
   sheets,
   allOrders,
   allExpenses,
+  allOperationalExpenses,
   scopedOrders,
   scopedExpenses,
+  scopedOperationalExpenses,
 }) => {
   const [breakdownTab, setBreakdownTab] = useState<'menu' | 'area'>('menu');
   const [selectedSheetIdx, setSelectedSheetIdx] = useState<number | null>(null);
@@ -52,19 +61,26 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
     return sheets.map((sheet) => {
       const sOrders = allOrders.filter((o) => o.sheetId === sheet.id);
       const sExpenses = allExpenses.filter((e) => e.sheetId === sheet.id);
+      const sOpExpenses = allOperationalExpenses.filter(
+        (e) => e.sheetId === sheet.id
+      );
       const gross = sOrders.reduce((s, o) => s + o.totalAmount, 0);
-      const cost = sExpenses.reduce((s, e) => s + e.amount, 0);
+      const ingredientCost = sExpenses.reduce((s, e) => s + e.amount, 0);
+      const opCost = sOpExpenses.reduce((s, e) => s + e.amount, 0);
+      const cost = ingredientCost + opCost;
       const net = gross - cost;
       return {
         id: sheet.id,
         name: sheet.name,
         gross,
+        ingredientCost,
+        opCost,
         cost,
         net,
         orderCount: sOrders.length,
       };
     });
-  }, [sheets, allOrders, allExpenses]);
+  }, [sheets, allOrders, allExpenses, allOperationalExpenses]);
 
   // 2. Scoped summary numbers
   const summary = useMemo(() => {
@@ -73,19 +89,35 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
       .filter((o) => o.isPaid)
       .reduce((s, o) => s + o.totalAmount, 0);
     const unpaid = gross - paid;
-    const cost = scopedExpenses.reduce((s, e) => s + e.amount, 0);
+    const ingredientCost = scopedExpenses.reduce((s, e) => s + e.amount, 0);
+    const opCost = scopedOperationalExpenses.reduce((s, e) => s + e.amount, 0);
+    const cost = ingredientCost + opCost;
     const net = gross - cost;
     const marginPct = gross > 0 ? Math.round((net / gross) * 100) : 0;
     const paidPct = gross > 0 ? Math.round((paid / gross) * 100) : 0;
-    return { gross, paid, unpaid, cost, net, marginPct, paidPct };
-  }, [scopedOrders, scopedExpenses]);
+    return {
+      gross,
+      paid,
+      unpaid,
+      ingredientCost,
+      opCost,
+      cost,
+      net,
+      marginPct,
+      paidPct,
+    };
+  }, [scopedOrders, scopedExpenses, scopedOperationalExpenses]);
 
-  // 3. Ingredient Cost Donut Slices (grouped by ingredient name when viewing all)
+  // 3. Combined Cost & Operational Expense Donut Slices
   const costSlices = useMemo(() => {
     const map = new Map<string, number>();
     for (const exp of scopedExpenses) {
       const key = exp.name.trim() || 'Lainnya';
       map.set(key, (map.get(key) || 0) + exp.amount);
+    }
+    for (const op of scopedOperationalExpenses) {
+      const key = op.title.trim() || 'Pengeluaran';
+      map.set(key, (map.get(key) || 0) + op.amount);
     }
     const sorted = Array.from(map.entries())
       .map(([name, amount]) => ({ name, amount }))
@@ -104,7 +136,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
       pct: total > 0 ? Math.round((item.amount / total) * 100) : 0,
       color: DONUT_COLORS[idx % DONUT_COLORS.length],
     }));
-  }, [scopedExpenses]);
+  }, [scopedExpenses, scopedOperationalExpenses]);
 
   // 4. Menu & Area Revenue Breakdown
   const menuBreakdown = useMemo(() => {
@@ -226,14 +258,34 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="font-semibold text-slate-700">Total Modal Bahan</span>
                 <span className="font-mono font-bold text-amber-700 tabular-nums">
-                  {formatRp(summary.cost)}
+                  {formatRp(summary.ingredientCost)}
                 </span>
               </div>
               <div className="h-3.5 w-full rounded-lg bg-slate-100 overflow-hidden">
                 <div
                   className="h-full rounded-lg bg-amber-500 transition-all duration-300"
                   style={{
-                    width: `${summary.cost > 0 ? Math.max(4, (summary.cost / summaryMax) * 100) : 0}%`,
+                    width: `${summary.ingredientCost > 0 ? Math.max(4, (summary.ingredientCost / summaryMax) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Bar: Pengeluaran Selain Modal */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="font-semibold text-slate-700">
+                  Pengeluaran Selain Modal
+                </span>
+                <span className="font-mono font-bold text-rose-700 tabular-nums">
+                  {formatRp(summary.opCost)}
+                </span>
+              </div>
+              <div className="h-3.5 w-full rounded-lg bg-slate-100 overflow-hidden">
+                <div
+                  className="h-full rounded-lg bg-rose-500 transition-all duration-300"
+                  style={{
+                    width: `${summary.opCost > 0 ? Math.max(4, (summary.opCost / summaryMax) * 100) : 0}%`,
                   }}
                 />
               </div>
@@ -411,7 +463,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
                       Omset: <strong>{formatRp(activeHighlightedSheet.gross)}</strong>
                     </span>
                     <span className="text-amber-700">
-                      Modal: <strong>{formatRp(activeHighlightedSheet.cost)}</strong>
+                      Modal+Keluar: <strong>{formatRp(activeHighlightedSheet.cost)}</strong>
                     </span>
                     <span
                       className={
@@ -432,20 +484,20 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({
 
       {/* Row 2: Ingredient Cost Donut Chart + Menu/Area Revenue Bar Chart */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Card C: Donut Diagram Komposisi Modal Bahan */}
+        {/* Card C: Donut Diagram Komposisi Modal & Pengeluaran */}
         <section className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-5 space-y-4">
           <div>
             <h2 className="font-display text-base font-bold text-slate-900">
-              Diagram Komposisi Modal Bahan
+              Diagram Komposisi Modal & Pengeluaran
             </h2>
             <p className="text-xs text-slate-500">
-              Porsi biaya bahan terbesar (Terigu, Sagu, Tahu, Ayam, dll)
+              Porsi biaya terbesar (Modal bahan, listrik, sewa, gaji, dll)
             </p>
           </div>
 
           {totalCostForDonut <= 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">
-              Belum ada biaya modal bahan pada cakupan ini.
+              Belum ada biaya modal atau pengeluaran pada cakupan ini.
             </div>
           ) : (
             <div className="flex flex-col sm:flex-row items-center gap-5">

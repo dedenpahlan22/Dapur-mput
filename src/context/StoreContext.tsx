@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -31,6 +32,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isQuotaExceededError,
   OperationType,
   registerWithEmail,
   reloadAuthUser,
@@ -49,8 +51,11 @@ import {
   type MenuAddon,
   type MenuItem,
   type MenuVariant,
+  type OperationalExpense,
+  type OperationalExpenseCategory,
   type Order,
   type OrderItem,
+  type PublicOrderSubmission,
   type Sheet,
   type UserStore,
 } from '../types/mputpos';
@@ -59,6 +64,7 @@ import {
   sanitizeNonNegNumber,
   sanitizeStr,
 } from '../utils/format';
+import { computeOrderTahuUsage, type TahuUsage } from '../utils/tahuStock';
 
 interface OrderInput {
   sheetId: string;
@@ -68,6 +74,7 @@ interface OrderInput {
   items: OrderItem[];
   notes: string;
   isPaid: boolean;
+  isProcessed?: boolean;
 }
 
 interface MenuItemInput {
@@ -76,6 +83,11 @@ interface MenuItemInput {
   imageUrl: string;
   variants: MenuVariant[];
   addons: MenuAddon[];
+  tahuAciPerPortion?: number;
+  tahuWalikPerPortion?: number;
+  tahuSeuhahPerPortion?: number;
+  extraAciPerAddon?: number;
+  extraWalikPerAddon?: number;
   isActive: boolean;
 }
 
@@ -84,6 +96,22 @@ interface ExpenseInput {
   name: string;
   unitNote: string;
   amount: number;
+}
+
+interface OperationalExpenseInput {
+  sheetId: string;
+  title: string;
+  category: OperationalExpenseCategory;
+  amount: number;
+  expenseDate: string;
+  notes: string;
+}
+
+interface PublicOrderSettingsInput {
+  publicOrderEnabled?: boolean;
+  publicOrderSheetId?: string;
+  publicOrderAreaId?: string;
+  publicWebUrl?: string;
 }
 
 interface StoreContextValue {
@@ -97,8 +125,11 @@ interface StoreContextValue {
   menuItems: MenuItem[];
   orders: Order[];
   expenses: Expense[];
+  operationalExpenses: OperationalExpense[];
   activeSheetId: string;
   setActiveSheetId: (id: string) => void;
+  quotaError: string | null;
+  dismissQuotaError: () => void;
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerEmailAccount: (
@@ -111,8 +142,18 @@ interface StoreContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
   updateStoreBranding: (storeName: string, logoUrl: string) => Promise<void>;
+  updateTahuStock: (stock: TahuUsage) => Promise<void>;
+  updatePublicOrderSettings: (input: PublicOrderSettingsInput) => Promise<void>;
+  syncPublicStorefront: (
+    overrideOpen?: boolean,
+    overrideSheetId?: string
+  ) => Promise<void>;
   createSheet: (name: string, dateLabel?: string) => Promise<string>;
-  renameSheet: (sheetId: string, name: string, dateLabel?: string) => Promise<void>;
+  renameSheet: (
+    sheetId: string,
+    name: string,
+    dateLabel?: string
+  ) => Promise<void>;
   deleteSheet: (sheetId: string) => Promise<void>;
   createArea: (name: string) => Promise<string>;
   renameArea: (areaId: string, name: string) => Promise<void>;
@@ -120,15 +161,29 @@ interface StoreContextValue {
   createMenuItem: (input: MenuItemInput) => Promise<void>;
   updateMenuItem: (menuItemId: string, input: MenuItemInput) => Promise<void>;
   deleteMenuItem: (menuItemId: string) => Promise<void>;
+  seedMissingTahuMenus: () => Promise<number>;
   createOrder: (input: OrderInput) => Promise<void>;
   updateOrder: (orderId: string, input: OrderInput) => Promise<void>;
   toggleOrderPaid: (orderId: string, isPaid: boolean) => Promise<void>;
+  toggleOrderProcessed: (orderId: string, isProcessed: boolean) => Promise<void>;
   deleteOrder: (orderId: string) => Promise<void>;
   createExpense: (input: ExpenseInput) => Promise<void>;
-  updateExpense: (expenseId: string, input: Omit<ExpenseInput, 'sheetId'>) => Promise<void>;
+  updateExpense: (
+    expenseId: string,
+    input: Omit<ExpenseInput, 'sheetId'>
+  ) => Promise<void>;
   deleteExpense: (expenseId: string) => Promise<void>;
   seedBasicIngredientsForSheet: (sheetId: string) => Promise<void>;
-  copyExpensesFromSheet: (fromSheetId: string, toSheetId: string) => Promise<void>;
+  copyExpensesFromSheet: (
+    fromSheetId: string,
+    toSheetId: string
+  ) => Promise<void>;
+  createOperationalExpense: (input: OperationalExpenseInput) => Promise<void>;
+  updateOperationalExpense: (
+    expenseId: string,
+    input: OperationalExpenseInput
+  ) => Promise<void>;
+  deleteOperationalExpense: (expenseId: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -148,7 +203,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [operationalExpenses, setOperationalExpenses] = useState<
+    OperationalExpense[]
+  >([]);
   const [activeSheetId, setActiveSheetId] = useState<string>('');
+  const [quotaError, setQuotaError] = useState<string | null>(null);
+
+  const importingRef = useRef<Set<string>>(new Set());
+  const sheetsRef = useRef<Sheet[]>([]);
+  const areasRef = useRef<Area[]>([]);
+  const activeSheetIdRef = useRef<string>('');
+  const lastSyncedStorefrontHashRef = useRef<string>('');
+
+  useEffect(() => {
+    sheetsRef.current = sheets;
+  }, [sheets]);
+
+  useEffect(() => {
+    areasRef.current = areas;
+  }, [areas]);
+
+  useEffect(() => {
+    activeSheetIdRef.current = activeSheetId;
+  }, [activeSheetId]);
+
+  const dismissQuotaError = useCallback(() => setQuotaError(null), []);
+
+  const reportFirestoreError: (
+    err: unknown,
+    op: OperationType,
+    path: string | null
+  ) => never = useCallback((err, op, path) => {
+    if (isQuotaExceededError(err)) {
+      setQuotaError(
+        'Kuota tulis harian gratis Firestore sudah tercapai hari ini. Kuota akan otomatis reset besok.'
+      );
+    }
+    return handleFirestoreError(err, op, path);
+  }, []);
 
   if (fatalError) {
     throw fatalError;
@@ -178,6 +270,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             firebaseUser.email || '',
             BLUEPRINT_LIMITS.OWNER_EMAIL_MAX
           ),
+          stockAci: 0,
+          stockWalik: 0,
+          stockSeuhah: 0,
+          publicOrderEnabled: false,
+          publicOrderSheetId: DEFAULT_SHEETS[0].id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -213,6 +310,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             imageUrl: m.imageUrl,
             variants: m.variants,
             addons: m.addons,
+            tahuAciPerPortion: m.tahuAciPerPortion,
+            tahuWalikPerPortion: m.tahuWalikPerPortion,
+            tahuSeuhahPerPortion: m.tahuSeuhahPerPortion,
+            extraAciPerAddon: m.extraAciPerAddon,
+            extraWalikPerAddon: m.extraWalikPerAddon,
             isActive: true,
             sortOrder: m.sortOrder,
             createdAt: serverTimestamp(),
@@ -261,6 +363,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           setMenuItems([]);
           setOrders([]);
           setExpenses([]);
+          setOperationalExpenses([]);
           setActiveSheetId('');
           setDataReady(false);
         }
@@ -273,6 +376,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         setMenuItems([]);
         setOrders([]);
         setExpenses([]);
+        setOperationalExpenses([]);
         setActiveSheetId('');
         setDataReady(false);
       }
@@ -293,6 +397,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       menu: false,
       orders: false,
       expenses: false,
+      operationalExpenses: false,
     };
 
     const checkAllLoaded = () => {
@@ -302,7 +407,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         loadedFlags.areas &&
         loadedFlags.menu &&
         loadedFlags.orders &&
-        loadedFlags.expenses
+        loadedFlags.expenses &&
+        loadedFlags.operationalExpenses
       ) {
         setDataReady(true);
       }
@@ -342,7 +448,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<Sheet, 'id'>) }))
-          .sort((a, b) => a.sortOrder - b.sortOrder);
+          .sort((a, b) => {
+            if (b.sortOrder !== a.sortOrder) return b.sortOrder - a.sortOrder;
+            const ta = a.createdAt?.toMillis?.() ?? 0;
+            const tb = b.createdAt?.toMillis?.() ?? 0;
+            return tb - ta;
+          });
         setSheets(list);
         setActiveSheetId((prev) => {
           if (prev && list.some((s) => s.id === prev)) return prev;
@@ -431,6 +542,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         captureSnapshotError(err, OperationType.LIST, `users/${uid}/expenses`)
     );
 
+    const unsubOpExpenses = onSnapshot(
+      query(
+        collection(db, 'users', uid, 'operationalExpenses'),
+        where('ownerId', '==', uid)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<OperationalExpense, 'id'>),
+          }))
+          .sort((a, b) => {
+            if (b.expenseDate !== a.expenseDate) {
+              return b.expenseDate.localeCompare(a.expenseDate);
+            }
+            const ta = a.createdAt?.toMillis?.() ?? 0;
+            const tb = b.createdAt?.toMillis?.() ?? 0;
+            return tb - ta;
+          });
+        setOperationalExpenses(list);
+        loadedFlags.operationalExpenses = true;
+        checkAllLoaded();
+      },
+      (err) =>
+        captureSnapshotError(
+          err,
+          OperationType.LIST,
+          `users/${uid}/operationalExpenses`
+        )
+    );
+
     return () => {
       unsubStore();
       unsubSheets();
@@ -438,8 +580,245 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubMenu();
       unsubOrders();
       unsubExpenses();
+      unsubOpExpenses();
     };
   }, [authReady, user, isEmailVerified]);
+
+  const syncPublicStorefront = useCallback(
+    async (overrideOpen?: boolean, overrideSheetId?: string, force = false) => {
+      if (!user || !store || sheets.length === 0) return;
+      const uid = user.uid;
+      const isOpen =
+        overrideOpen !== undefined
+          ? overrideOpen
+          : Boolean(store.publicOrderEnabled);
+      const preferredSheetId =
+        overrideSheetId ||
+        store.publicOrderSheetId ||
+        activeSheetIdRef.current ||
+        sheets[0]?.id ||
+        '';
+      const targetSheetId = sheets.some((s) => s.id === preferredSheetId)
+        ? preferredSheetId
+        : sheets[0].id;
+
+      const payloadWithoutTimestamp = {
+        storeId: uid,
+        storeName:
+          sanitizeStr(
+            store.storeName || 'MputPos',
+            BLUEPRINT_LIMITS.STORE_NAME_MAX
+          ) || 'MputPos',
+        logoUrl: (store.logoUrl || DEFAULT_LOGO_URL).slice(
+          0,
+          BLUEPRINT_LIMITS.LOGO_URL_MAX
+        ),
+        isOpen,
+        targetSheetId,
+        areas: areas.slice(0, 50).map((a) => ({
+          id: a.id,
+          name: sanitizeStr(a.name, BLUEPRINT_LIMITS.AREA_NAME_MAX),
+        })),
+        menuItems: menuItems.slice(0, 100).map((m) => ({
+          id: m.id,
+          name: sanitizeStr(m.name, BLUEPRINT_LIMITS.MENU_NAME_MAX),
+          basePrice: sanitizeNonNegNumber(m.basePrice),
+          imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
+          variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
+          addons: (m.addons || []).slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          isActive: Boolean(m.isActive),
+        })),
+      };
+
+      const payloadHash = JSON.stringify(payloadWithoutTimestamp);
+      const storageKey = `mputpos_sf_hash_${uid}`;
+      let cachedHash = lastSyncedStorefrontHashRef.current;
+      if (!cachedHash && typeof window !== 'undefined') {
+        try {
+          cachedHash = window.localStorage.getItem(storageKey) || '';
+          lastSyncedStorefrontHashRef.current = cachedHash;
+        } catch {
+          cachedHash = '';
+        }
+      }
+
+      if (!force && cachedHash === payloadHash) {
+        return;
+      }
+
+      const path = `storefronts/${uid}`;
+      try {
+        await setDoc(doc(db, 'storefronts', uid), {
+          ...payloadWithoutTimestamp,
+          updatedAt: serverTimestamp(),
+        });
+        lastSyncedStorefrontHashRef.current = payloadHash;
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(storageKey, payloadHash);
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          setQuotaError(
+            'Kuota tulis harian gratis Firestore sudah tercapai hari ini. Kuota akan otomatis reset besok.'
+          );
+          return;
+        }
+        reportFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [
+      user,
+      store?.storeName,
+      store?.logoUrl,
+      store?.publicOrderEnabled,
+      store?.publicOrderSheetId,
+      sheets,
+      areas,
+      menuItems,
+      reportFirestoreError,
+    ]
+  );
+
+  // Keep public storefront synced (debounced & fingerprint-checked) only when menu/area/branding/open status changes
+  useEffect(() => {
+    if (!dataReady || !store?.publicOrderEnabled) return;
+    const timer = window.setTimeout(() => {
+      syncPublicStorefront().catch(() => {
+        // Errors handled safely inside syncPublicStorefront
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    dataReady,
+    store?.publicOrderEnabled,
+    store?.storeName,
+    store?.logoUrl,
+    store?.publicOrderSheetId,
+    areas,
+    menuItems,
+    sheets,
+    syncPublicStorefront,
+  ]);
+
+  // Listen to incoming customer self-orders and import them automatically into private orders
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified || !dataReady) return;
+    const uid = user.uid;
+
+    const unsubPublicOrders = onSnapshot(
+      query(
+        collection(db, 'storefronts', uid, 'publicOrders'),
+        where('storeId', '==', uid)
+      ),
+      async (snap) => {
+        if (snap.empty) return;
+        const currentSheets = sheetsRef.current;
+        const currentAreas = areasRef.current;
+        if (currentSheets.length === 0 || currentAreas.length === 0) return;
+
+        for (const d of snap.docs) {
+          if (importingRef.current.has(d.id)) continue;
+          importingRef.current.add(d.id);
+
+          try {
+            const po = d.data() as Omit<PublicOrderSubmission, 'id'>;
+            const targetSheet =
+              currentSheets.find((s) => s.id === po.sheetId) ||
+              currentSheets.find((s) => s.id === activeSheetIdRef.current) ||
+              currentSheets[0];
+            const targetArea =
+              currentAreas.find((a) => a.id === po.areaId) || currentAreas[0];
+            if (!targetSheet || !targetArea) continue;
+
+            const cleanItems = (po.items || [])
+              .slice(0, BLUEPRINT_LIMITS.ORDER_ITEMS_MAX)
+              .map((it) => {
+                const qty = Math.max(1, sanitizeNonNegNumber(it.qty));
+                const unitPrice = sanitizeNonNegNumber(it.unitPrice);
+                return {
+                  ...it,
+                  qty,
+                  unitPrice,
+                  subtotal: qty * unitPrice,
+                };
+              });
+
+            if (cleanItems.length === 0) {
+              await deleteDoc(d.ref);
+              continue;
+            }
+
+            const totalAmount = cleanItems.reduce(
+              (sum, it) => sum + it.subtotal,
+              0
+            );
+            const phoneNote = po.customerPhone
+              ? `WA/HP: ${po.customerPhone}`
+              : '';
+            const combinedNotes = [phoneNote, po.notes || '']
+              .filter(Boolean)
+              .join(' | ');
+
+            const newOrderId = `cust_${d.id}`.slice(0, BLUEPRINT_LIMITS.ID_MAX);
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'users', uid, 'orders', newOrderId), {
+              ownerId: uid,
+              sheetId: targetSheet.id,
+              areaId: targetArea.id,
+              areaName: sanitizeStr(
+                targetArea.name,
+                BLUEPRINT_LIMITS.AREA_NAME_MAX
+              ),
+              customerName:
+                sanitizeStr(
+                  po.customerName,
+                  BLUEPRINT_LIMITS.CUSTOMER_NAME_MAX
+                ) || 'Pelanggan Online',
+              customerPhone: sanitizeStr(
+                po.customerPhone || '',
+                BLUEPRINT_LIMITS.CUSTOMER_PHONE_MAX
+              ),
+              items: cleanItems,
+              notes: sanitizeStr(combinedNotes, BLUEPRINT_LIMITS.NOTES_MAX),
+              isPaid: false,
+              isProcessed: false,
+              source: 'customer',
+              totalAmount,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.delete(d.ref);
+            await batch.commit();
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              setQuotaError(
+                'Kuota tulis harian gratis Firestore sudah tercapai hari ini. Kuota akan otomatis reset besok.'
+              );
+              break;
+            }
+            console.error('Gagal mengimpor pesanan pelanggan:', err);
+          } finally {
+            importingRef.current.delete(d.id);
+          }
+        }
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) {
+          setQuotaError(
+            'Kuota harian gratis Firestore sudah tercapai hari ini. Kuota akan otomatis reset besok.'
+          );
+          return;
+        }
+        console.warn('Public orders listener error:', err);
+      }
+    );
+
+    return () => unsubPublicOrders();
+  }, [authReady, user, isEmailVerified, dataReady]);
 
   const loginWithGoogle = useCallback(async () => {
     await signInWithGoogle();
@@ -500,10 +879,71 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
+  );
+
+  const updateTahuStock = useCallback(
+    async (stock: TahuUsage) => {
+      if (!user) return;
+      const path = `users/${user.uid}`;
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          stockAci: Math.min(1000000, sanitizeNonNegNumber(stock.aci)),
+          stockWalik: Math.min(1000000, sanitizeNonNegNumber(stock.walik)),
+          stockSeuhah: Math.min(1000000, sanitizeNonNegNumber(stock.seuhah)),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user]
+  );
+
+  const updatePublicOrderSettings = useCallback(
+    async (input: PublicOrderSettingsInput) => {
+      if (!user) return;
+      const path = `users/${user.uid}`;
+      const payload: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (input.publicOrderEnabled !== undefined) {
+        payload.publicOrderEnabled = Boolean(input.publicOrderEnabled);
+      }
+      if (input.publicOrderSheetId !== undefined) {
+        payload.publicOrderSheetId = sanitizeStr(
+          input.publicOrderSheetId,
+          BLUEPRINT_LIMITS.ID_MAX
+        );
+      }
+      if (input.publicOrderAreaId !== undefined) {
+        payload.publicOrderAreaId = sanitizeStr(
+          input.publicOrderAreaId,
+          BLUEPRINT_LIMITS.ID_MAX
+        );
+      }
+      if (input.publicWebUrl !== undefined) {
+        payload.publicWebUrl = sanitizeStr(
+          input.publicWebUrl,
+          BLUEPRINT_LIMITS.PUBLIC_WEB_URL_MAX
+        );
+      }
+      try {
+        await updateDoc(doc(db, 'users', user.uid), payload);
+        if (input.publicOrderEnabled !== undefined || input.publicOrderSheetId !== undefined) {
+          await syncPublicStorefront(
+            input.publicOrderEnabled,
+            input.publicOrderSheetId
+          );
+        }
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, syncPublicStorefront]
   );
 
   const createSheet = useCallback(
@@ -526,7 +966,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         setActiveSheetId(id);
         return id;
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user, sheets]
@@ -544,7 +984,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
@@ -562,13 +1002,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         for (const e of expenses.filter((exp) => exp.sheetId === sheetId)) {
           batch.delete(doc(db, 'users', user.uid, 'expenses', e.id));
         }
+        for (const oe of operationalExpenses.filter((exp) => exp.sheetId === sheetId)) {
+          batch.delete(doc(db, 'users', user.uid, 'operationalExpenses', oe.id));
+        }
         batch.delete(doc(db, 'users', user.uid, 'sheets', sheetId));
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        reportFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [user, orders, expenses]
+    [user, orders, expenses, operationalExpenses]
   );
 
   const createArea = useCallback(
@@ -589,7 +1032,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         return id;
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user, areas]
@@ -615,7 +1058,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user, orders]
@@ -628,7 +1071,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'areas', areaId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        reportFirestoreError(err, OperationType.DELETE, path);
       }
     },
     [user]
@@ -654,13 +1097,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           ),
           variants: input.variants.slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
           addons: input.addons.slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          tahuAciPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuAciPerPortion ?? 0)
+          ),
+          tahuWalikPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuWalikPerPortion ?? 0)
+          ),
+          tahuSeuhahPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuSeuhahPerPortion ?? 0)
+          ),
+          extraAciPerAddon: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.extraAciPerAddon ?? 0)
+          ),
+          extraWalikPerAddon: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.extraWalikPerAddon ?? 0)
+          ),
           isActive: Boolean(input.isActive),
           sortOrder: nextSort,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user, menuItems]
@@ -681,11 +1144,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           ),
           variants: input.variants.slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
           addons: input.addons.slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          tahuAciPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuAciPerPortion ?? 0)
+          ),
+          tahuWalikPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuWalikPerPortion ?? 0)
+          ),
+          tahuSeuhahPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.tahuSeuhahPerPortion ?? 0)
+          ),
+          extraAciPerAddon: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.extraAciPerAddon ?? 0)
+          ),
+          extraWalikPerAddon: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.extraWalikPerAddon ?? 0)
+          ),
           isActive: Boolean(input.isActive),
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
@@ -698,11 +1181,57 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'menuItems', menuItemId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        reportFirestoreError(err, OperationType.DELETE, path);
       }
     },
     [user]
   );
+
+  const seedMissingTahuMenus = useCallback(async () => {
+    if (!user) return 0;
+    const existingNames = new Set(
+      menuItems.map((m) => m.name.trim().toLowerCase())
+    );
+    const missing = DEFAULT_MENU_ITEMS.filter(
+      (d) => !existingNames.has(d.name.trim().toLowerCase())
+    );
+    if (missing.length === 0) return 0;
+
+    const path = `users/${user.uid}/menuItems`;
+    try {
+      const batch = writeBatch(db);
+      let nextSort =
+        menuItems.reduce((max, m) => Math.max(max, m.sortOrder), 0) + 1;
+
+      for (const m of missing) {
+        const docId = menuItems.some((existing) => existing.id === m.id)
+          ? createSafeId('menu')
+          : m.id;
+        batch.set(doc(db, 'users', user.uid, 'menuItems', docId), {
+          ownerId: user.uid,
+          name: m.name,
+          basePrice: m.basePrice,
+          imageUrl: m.imageUrl,
+          variants: m.variants,
+          addons: m.addons,
+          tahuAciPerPortion: m.tahuAciPerPortion,
+          tahuWalikPerPortion: m.tahuWalikPerPortion,
+          tahuSeuhahPerPortion: m.tahuSeuhahPerPortion,
+          extraAciPerAddon: m.extraAciPerAddon,
+          extraWalikPerAddon: m.extraWalikPerAddon,
+          isActive: true,
+          sortOrder: nextSort++,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      return missing.length;
+    } catch (err) {
+      reportFirestoreError(err, OperationType.CREATE, path);
+    }
+  }, [user, menuItems]);
 
   const createOrder = useCallback(
     async (input: OrderInput) => {
@@ -737,12 +1266,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           items: cleanItems,
           notes: sanitizeStr(input.notes, BLUEPRINT_LIMITS.NOTES_MAX),
           isPaid: Boolean(input.isPaid),
+          isProcessed: Boolean(input.isProcessed ?? false),
+          source: 'manual',
           totalAmount,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user]
@@ -767,7 +1298,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       const totalAmount = cleanItems.reduce((sum, it) => sum + it.subtotal, 0);
 
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'orders', orderId), {
+        const updatePayload: Record<string, unknown> = {
           sheetId: input.sheetId,
           areaId: input.areaId,
           areaName: sanitizeStr(input.areaName, BLUEPRINT_LIMITS.AREA_NAME_MAX),
@@ -781,9 +1312,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           isPaid: Boolean(input.isPaid),
           totalAmount,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (input.isProcessed !== undefined) {
+          updatePayload.isProcessed = Boolean(input.isProcessed);
+        }
+        await updateDoc(doc(db, 'users', user.uid, 'orders', orderId), updatePayload);
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
@@ -799,10 +1334,77 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
+  );
+
+  const toggleOrderProcessed = useCallback(
+    async (orderId: string, nextProcessed: boolean) => {
+      if (!user) return;
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (!targetOrder) return;
+      const currentlyProcessed = Boolean(targetOrder.isProcessed);
+      if (currentlyProcessed === nextProcessed) return;
+
+      const curStockAci = sanitizeNonNegNumber(store?.stockAci ?? 0);
+      const curStockWalik = sanitizeNonNegNumber(store?.stockWalik ?? 0);
+      const curStockSeuhah = sanitizeNonNegNumber(store?.stockSeuhah ?? 0);
+
+      const batch = writeBatch(db);
+      const orderRef = doc(db, 'users', user.uid, 'orders', orderId);
+      const userRef = doc(db, 'users', user.uid);
+
+      if (nextProcessed) {
+        const usage = computeOrderTahuUsage(targetOrder, menuItems);
+        const deductedAci = Math.min(curStockAci, usage.aci);
+        const deductedWalik = Math.min(curStockWalik, usage.walik);
+        const deductedSeuhah = Math.min(curStockSeuhah, usage.seuhah);
+
+        batch.update(orderRef, {
+          isProcessed: true,
+          deductedAci,
+          deductedWalik,
+          deductedSeuhah,
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.update(userRef, {
+          stockAci: Math.max(0, curStockAci - deductedAci),
+          stockWalik: Math.max(0, curStockWalik - deductedWalik),
+          stockSeuhah: Math.max(0, curStockSeuhah - deductedSeuhah),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const restoreAci = sanitizeNonNegNumber(targetOrder.deductedAci ?? 0);
+        const restoreWalik = sanitizeNonNegNumber(targetOrder.deductedWalik ?? 0);
+        const restoreSeuhah = sanitizeNonNegNumber(targetOrder.deductedSeuhah ?? 0);
+
+        batch.update(orderRef, {
+          isProcessed: false,
+          deductedAci: 0,
+          deductedWalik: 0,
+          deductedSeuhah: 0,
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.update(userRef, {
+          stockAci: Math.min(1000000, curStockAci + restoreAci),
+          stockWalik: Math.min(1000000, curStockWalik + restoreWalik),
+          stockSeuhah: Math.min(1000000, curStockSeuhah + restoreSeuhah),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const path = `users/${user.uid}/orders/${orderId}`;
+      try {
+        await batch.commit();
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, orders, store, menuItems]
   );
 
   const deleteOrder = useCallback(
@@ -812,7 +1414,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'orders', orderId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        reportFirestoreError(err, OperationType.DELETE, path);
       }
     },
     [user]
@@ -836,7 +1438,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user]
@@ -856,7 +1458,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
     [user]
@@ -869,7 +1471,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'expenses', expenseId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        reportFirestoreError(err, OperationType.DELETE, path);
       }
     },
     [user]
@@ -895,7 +1497,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user]
@@ -923,10 +1525,119 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         await batch.commit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
     [user, expenses]
+  );
+
+  const createOperationalExpense = useCallback(
+    async (input: OperationalExpenseInput) => {
+      if (!user) return;
+      const id = createSafeId('opex');
+      const path = `users/${user.uid}/operationalExpenses/${id}`;
+      const validCategories: OperationalExpenseCategory[] = [
+        'listrik_air',
+        'sewa',
+        'gaji',
+        'transport',
+        'operasional',
+        'lainnya',
+      ];
+      const safeCategory = validCategories.includes(input.category)
+        ? input.category
+        : 'lainnya';
+      const todayIso = new Date().toLocaleDateString('en-CA');
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(input.expenseDate)
+        ? input.expenseDate
+        : todayIso;
+      const safeSheetId =
+        (input.sheetId && sheets.some((s) => s.id === input.sheetId)
+          ? input.sheetId
+          : activeSheetId || sheets[0]?.id) || '';
+      if (!safeSheetId) return;
+
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'operationalExpenses', id), {
+          ownerId: user.uid,
+          sheetId: safeSheetId,
+          title:
+            sanitizeStr(input.title, BLUEPRINT_LIMITS.EXPENSE_NAME_MAX) ||
+            'Pengeluaran',
+          category: safeCategory,
+          amount: Math.min(1000000000, sanitizeNonNegNumber(input.amount)),
+          expenseDate: safeDate,
+          notes: sanitizeStr(input.notes, 200),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        reportFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [user, sheets, activeSheetId]
+  );
+
+  const updateOperationalExpense = useCallback(
+    async (expenseId: string, input: OperationalExpenseInput) => {
+      if (!user) return;
+      const path = `users/${user.uid}/operationalExpenses/${expenseId}`;
+      const validCategories: OperationalExpenseCategory[] = [
+        'listrik_air',
+        'sewa',
+        'gaji',
+        'transport',
+        'operasional',
+        'lainnya',
+      ];
+      const safeCategory = validCategories.includes(input.category)
+        ? input.category
+        : 'lainnya';
+      const todayIso = new Date().toLocaleDateString('en-CA');
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(input.expenseDate)
+        ? input.expenseDate
+        : todayIso;
+      const safeSheetId =
+        (input.sheetId && sheets.some((s) => s.id === input.sheetId)
+          ? input.sheetId
+          : activeSheetId || sheets[0]?.id) || '';
+      if (!safeSheetId) return;
+
+      try {
+        await updateDoc(
+          doc(db, 'users', user.uid, 'operationalExpenses', expenseId),
+          {
+            sheetId: safeSheetId,
+            title:
+              sanitizeStr(input.title, BLUEPRINT_LIMITS.EXPENSE_NAME_MAX) ||
+              'Pengeluaran',
+            category: safeCategory,
+            amount: Math.min(1000000000, sanitizeNonNegNumber(input.amount)),
+            expenseDate: safeDate,
+            notes: sanitizeStr(input.notes, 200),
+            updatedAt: serverTimestamp(),
+          }
+        );
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, sheets, activeSheetId]
+  );
+
+  const deleteOperationalExpense = useCallback(
+    async (expenseId: string) => {
+      if (!user) return;
+      const path = `users/${user.uid}/operationalExpenses/${expenseId}`;
+      try {
+        await deleteDoc(
+          doc(db, 'users', user.uid, 'operationalExpenses', expenseId)
+        );
+      } catch (err) {
+        reportFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [user]
   );
 
   const value = useMemo<StoreContextValue>(
@@ -941,8 +1652,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       menuItems,
       orders,
       expenses,
+      operationalExpenses,
       activeSheetId,
       setActiveSheetId,
+      quotaError,
+      dismissQuotaError,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -951,6 +1665,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       sendPasswordReset,
       logout,
       updateStoreBranding,
+      updateTahuStock,
+      updatePublicOrderSettings,
+      syncPublicStorefront,
       createSheet,
       renameSheet,
       deleteSheet,
@@ -960,15 +1677,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       createMenuItem,
       updateMenuItem,
       deleteMenuItem,
+      seedMissingTahuMenus,
       createOrder,
       updateOrder,
       toggleOrderPaid,
+      toggleOrderProcessed,
       deleteOrder,
       createExpense,
       updateExpense,
       deleteExpense,
       seedBasicIngredientsForSheet,
       copyExpensesFromSheet,
+      createOperationalExpense,
+      updateOperationalExpense,
+      deleteOperationalExpense,
     }),
     [
       user,
@@ -981,7 +1703,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       menuItems,
       orders,
       expenses,
+      operationalExpenses,
       activeSheetId,
+      quotaError,
+      dismissQuotaError,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -990,6 +1715,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       sendPasswordReset,
       logout,
       updateStoreBranding,
+      updateTahuStock,
+      updatePublicOrderSettings,
+      syncPublicStorefront,
       createSheet,
       renameSheet,
       deleteSheet,
@@ -999,15 +1727,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       createMenuItem,
       updateMenuItem,
       deleteMenuItem,
+      seedMissingTahuMenus,
       createOrder,
       updateOrder,
       toggleOrderPaid,
+      toggleOrderProcessed,
       deleteOrder,
       createExpense,
       updateExpense,
       deleteExpense,
       seedBasicIngredientsForSheet,
       copyExpensesFromSheet,
+      createOperationalExpense,
+      updateOperationalExpense,
+      deleteOperationalExpense,
     ]
   );
 

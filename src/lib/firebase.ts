@@ -76,11 +76,37 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const code =
+    typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : JSON.stringify(error);
+  const combined = `${code} ${msg}`.toLowerCase();
+  return (
+    combined.includes('resource-exhausted') ||
+    combined.includes('quota exceeded') ||
+    combined.includes('quota limit exceeded') ||
+    combined.includes('kuota')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isQuotaExceededError(error)) {
+    throw new Error(
+      'Kuota tulis harian database Firestore sudah penuh untuk hari ini. Kuota akan otomatis reset besok.'
+    );
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {

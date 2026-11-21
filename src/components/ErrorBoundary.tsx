@@ -43,9 +43,13 @@ export class ErrorBoundary extends React.Component<
               Ada Kendala Memuat Data
             </h2>
             <p className="mt-2 text-sm text-slate-600 break-words">
-              {this.state.errorMessage.length > 180
-                ? 'Terjadi gangguan koneksi atau izin akses data. Silakan muat ulang halaman.'
-                : this.state.errorMessage}
+              {this.state.errorMessage.toLowerCase().includes('resource-exhausted') ||
+              this.state.errorMessage.toLowerCase().includes('quota') ||
+              this.state.errorMessage.toLowerCase().includes('kuota')
+                ? 'Batas kuota tulis harian gratis Firestore sudah tercapai hari ini. Kuota akan otomatis reset besok, dan data yang sudah tersimpan tetap aman.'
+                : this.state.errorMessage.length > 180
+                  ? 'Terjadi gangguan koneksi atau izin akses data. Silakan muat ulang halaman.'
+                  : this.state.errorMessage}
             </p>
             <button
               type="button"

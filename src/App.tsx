@@ -1,15 +1,26 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
+  Calculator,
+  ChevronDown,
   ClipboardList,
+  Package,
+  Plus,
   Settings,
   UtensilsCrossed,
+  Wallet,
+  X,
 } from 'lucide-react';
+import { CustomerOrderView } from './components/CustomerOrderView';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExpensesView } from './components/ExpensesView';
 import { FoodImage } from './components/FoodImage';
+import { IngredientsView } from './components/IngredientsView';
 import { LoginScreen } from './components/LoginScreen';
 import { MenuView } from './components/MenuView';
+import { OrderFormModal } from './components/OrderFormModal';
 import { OrdersView } from './components/OrdersView';
 import {
   OfflineIndicator,
@@ -17,6 +28,7 @@ import {
   PWAInstallButton,
 } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
+import { TahuStockView } from './components/TahuStockView';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { DEFAULT_LOGO_URL } from './data/defaults';
 import type { AppTab } from './types/mputpos';
@@ -27,13 +39,71 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'orders', label: 'Pesanan', icon: ClipboardList },
-  { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
+  { id: 'dashboard', label: 'Laporan', icon: BarChart3 },
   { id: 'menu', label: 'Menu', icon: UtensilsCrossed },
   { id: 'settings', label: 'Pengaturan', icon: Settings },
 ];
 
+const BRAND_MENU_ITEMS: {
+  id: AppTab;
+  label: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'orders',
+    label: 'Pesanan',
+    description: 'Daftar order & status bayar',
+    icon: ClipboardList,
+  },
+  {
+    id: 'expenses',
+    label: 'Pengeluaran',
+    description: 'Listrik, sewa, gaji & operasional',
+    icon: Wallet,
+  },
+  {
+    id: 'ingredients',
+    label: 'Modal & Bahan',
+    description: 'List harga terigu, sagu, tahu & ayam',
+    icon: Package,
+  },
+  {
+    id: 'tahu_stock',
+    label: 'Stok & Tahu Pong',
+    description: 'Stok tahu, belanja tahu pong & rekap',
+    icon: Calculator,
+  },
+  {
+    id: 'dashboard',
+    label: 'Laporan',
+    description: 'Omset, modal, pengeluaran & laba',
+    icon: BarChart3,
+  },
+  {
+    id: 'menu',
+    label: 'Menu',
+    description: 'Daftar menu, harga & takaran',
+    icon: UtensilsCrossed,
+  },
+  {
+    id: 'settings',
+    label: 'Pengaturan',
+    description: 'Toko, sheet, area & akun',
+    icon: Settings,
+  },
+];
+
 const AppShell: React.FC = () => {
-  const { user, isEmailVerified, authReady, dataReady, store } = useStore();
+  const {
+    user,
+    isEmailVerified,
+    authReady,
+    dataReady,
+    store,
+    quotaError,
+    dismissQuotaError,
+  } = useStore();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (typeof window === 'undefined') return 'orders';
     const tab = new URLSearchParams(window.location.search).get('tab');
@@ -41,12 +111,17 @@ const AppShell: React.FC = () => {
       tab === 'orders' ||
       tab === 'dashboard' ||
       tab === 'menu' ||
-      tab === 'settings'
+      tab === 'settings' ||
+      tab === 'expenses' ||
+      tab === 'tahu_stock' ||
+      tab === 'ingredients'
     ) {
       return tab;
     }
     return 'orders';
   });
+  const [brandMenuOpen, setBrandMenuOpen] = useState(false);
+  const [quickOrderModalOpen, setQuickOrderModalOpen] = useState(false);
 
   if (!authReady) {
     return (
@@ -68,35 +143,124 @@ const AppShell: React.FC = () => {
   const brandName = store?.storeName || 'MputPos';
   const brandLogo = store?.logoUrl || DEFAULT_LOGO_URL;
 
+  const leftMobileNav = NAV_ITEMS.slice(0, 2);
+  const rightMobileNav = NAV_ITEMS.slice(2, 4);
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <OfflineIndicator />
 
       {/* Compact Sticky Top Bar (56px) */}
       <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
-          {/* Zone 1: Brand Logo & Single-Line Wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 min-h-[40px]"
-          >
-            <FoodImage
-              src={brandLogo}
-              alt={brandName}
-              className="h-8 w-8 rounded-xl border border-slate-200"
-            />
-            <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
-              {brandName}
-            </span>
-          </button>
+        <div className="relative mx-auto flex h-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
+          {/* Zone 1: Brand Logo & Dropdown Menu Trigger */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setBrandMenuOpen((v) => !v)}
+              aria-expanded={brandMenuOpen}
+              aria-haspopup="menu"
+              className="flex items-center gap-2 text-left whitespace-nowrap shrink-0 min-h-[40px] rounded-xl pr-1.5 hover:bg-slate-50 transition-colors"
+            >
+              <FoodImage
+                src={brandLogo}
+                alt={brandName}
+                className="h-8 w-8 rounded-xl border border-slate-200"
+              />
+              <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
+                {brandName}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-400 transition-transform ${
+                  brandMenuOpen ? 'rotate-180 text-orange-600' : ''
+                }`}
+              />
+            </button>
+
+            {brandMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setBrandMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  className="absolute left-0 top-12 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl"
+                >
+                  <div className="flex items-center gap-2.5 border-b border-slate-100 px-3 py-2.5 mb-1.5">
+                    <FoodImage
+                      src={brandLogo}
+                      alt={brandName}
+                      className="h-9 w-9 rounded-xl border border-slate-200 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-display text-sm font-extrabold text-slate-900 truncate">
+                        {brandName}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {user.email || 'Menu Aplikasi'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-0.5">
+                    {BRAND_MENU_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTab === item.id;
+                      const isExpense = item.id === 'expenses';
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setBrandMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                            active
+                              ? isExpense
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-orange-50 text-orange-700'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                              active
+                                ? isExpense
+                                  ? 'bg-emerald-500 text-white'
+                                  : 'bg-orange-600 text-white'
+                                : isExpense
+                                  ? 'bg-amber-50 text-amber-600'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold leading-tight">
+                              {item.label}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {item.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
 
           {/* Zone 2: Desktop Navigation Links */}
           <nav
             aria-label="Navigasi Utama"
             className="hidden md:flex items-center gap-7"
           >
-            {NAV_ITEMS.map((item) => {
+            {BRAND_MENU_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -146,8 +310,39 @@ const AppShell: React.FC = () => {
       </header>
 
       {/* Main Scrollable Content */}
-      <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-4 pb-24 md:pb-10">
+      <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-4 pb-28 md:pb-10">
         <PWAInstallBanner />
+        {quotaError && (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">Kuota Tulis Harian Database Penuh</p>
+                <p className="text-amber-900 leading-relaxed">
+                  {quotaError} Data yang sudah tersimpan tetap bisa dilihat,
+                  namun penambahan/perubahan data baru sementara tertahan hingga
+                  kuota reset keesokan harinya.{' '}
+                  <a
+                    href="https://firebase.google.com/pricing#cloud-firestore"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold underline"
+                  >
+                    Info Kuota Firestore
+                  </a>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissQuotaError}
+              aria-label="Tutup peringatan kuota"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-amber-700 hover:bg-amber-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {!dataReady ? (
           <div className="space-y-4">
             <div className="h-12 w-full rounded-2xl bg-slate-200/70 animate-pulse" />
@@ -160,20 +355,34 @@ const AppShell: React.FC = () => {
         ) : (
           <>
             {activeTab === 'orders' && <OrdersView />}
-            {activeTab === 'dashboard' && <DashboardView />}
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                onOpenExpenses={() => setActiveTab('expenses')}
+                onOpenIngredients={() => setActiveTab('ingredients')}
+              />
+            )}
+            {activeTab === 'expenses' && (
+              <ExpensesView onBack={() => setActiveTab('orders')} />
+            )}
+            {activeTab === 'ingredients' && (
+              <IngredientsView onBack={() => setActiveTab('orders')} />
+            )}
+            {activeTab === 'tahu_stock' && (
+              <TahuStockView onBack={() => setActiveTab('orders')} />
+            )}
             {activeTab === 'menu' && <MenuView />}
             {activeTab === 'settings' && <SettingsView />}
           </>
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (60px) */}
+      {/* Mobile Bottom Tab Bar with Center Floating "+ Tambah Pesanan" Button */}
       <nav
         aria-label="Navigasi HP"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-4 h-[60px] items-center">
-          {NAV_ITEMS.map((item) => {
+        <div className="grid grid-cols-5 h-[62px] items-center">
+          {leftMobileNav.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -185,7 +394,47 @@ const AppShell: React.FC = () => {
                   active ? 'text-orange-600' : 'text-slate-500'
                 }`}
               >
-                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                <Icon
+                  className={`h-5 w-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`}
+                />
+                <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+
+          {/* Center Raised Add Order Button */}
+          <div className="flex flex-col items-center justify-center h-full">
+            <button
+              type="button"
+              onClick={() => setQuickOrderModalOpen(true)}
+              disabled={!dataReady}
+              aria-label="Catat Pesanan Baru"
+              className="-mt-6 flex h-12 w-12 items-center justify-center rounded-full bg-orange-600 text-white shadow-lg shadow-orange-600/30 ring-4 ring-white hover:bg-orange-700 active:scale-95 transition-all disabled:opacity-60"
+            >
+              <Plus className="h-6 w-6 stroke-[2.6]" />
+            </button>
+            <span className="mt-0.5 text-[10px] font-bold tracking-tight text-orange-600 whitespace-nowrap">
+              Tambah
+            </span>
+          </div>
+
+          {rightMobileNav.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] transition-colors ${
+                  active ? 'text-orange-600' : 'text-slate-500'
+                }`}
+              >
+                <Icon
+                  className={`h-5 w-5 ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`}
+                />
                 <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
                   {item.label}
                 </span>
@@ -194,11 +443,48 @@ const AppShell: React.FC = () => {
           })}
         </div>
       </nav>
+
+      {/* Global Order Form Modal triggered by Center Bottom Button */}
+      {dataReady && (
+        <OrderFormModal
+          isOpen={quickOrderModalOpen}
+          editingOrder={null}
+          onClose={() => setQuickOrderModalOpen(false)}
+        />
+      )}
     </div>
   );
 };
 
+function getPublicOrderParams(): {
+  storeId: string | null;
+  areaId: string | null;
+} {
+  if (typeof window === 'undefined') return { storeId: null, areaId: null };
+  const params = new URLSearchParams(window.location.search);
+  const storeId = params.get('pesan') || params.get('order');
+  const areaId = params.get('area');
+  return {
+    storeId: storeId && storeId.trim() ? storeId.trim() : null,
+    areaId: areaId && areaId.trim() ? areaId.trim() : null,
+  };
+}
+
 export default function App() {
+  const { storeId: publicStoreId, areaId: publicAreaId } =
+    getPublicOrderParams();
+
+  if (publicStoreId) {
+    return (
+      <ErrorBoundary>
+        <CustomerOrderView
+          storeId={publicStoreId}
+          fixedAreaId={publicAreaId}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <StoreProvider>

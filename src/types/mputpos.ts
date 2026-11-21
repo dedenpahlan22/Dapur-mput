@@ -7,6 +7,7 @@ export const BLUEPRINT_LIMITS = {
   LOGO_URL_MAX: 220000,
   OWNER_NAME_MAX: 100,
   OWNER_EMAIL_MAX: 150,
+  PUBLIC_WEB_URL_MAX: 300,
   SHEET_NAME_MAX: 60,
   DATE_LABEL_MAX: 30,
   AREA_NAME_MAX: 50,
@@ -15,6 +16,7 @@ export const BLUEPRINT_LIMITS = {
   VARIANTS_MAX: 20,
   ADDONS_MAX: 20,
   CUSTOMER_NAME_MAX: 100,
+  CUSTOMER_PHONE_MAX: 30,
   ORDER_ITEMS_MAX: 50,
   NOTES_MAX: 500,
   EXPENSE_NAME_MAX: 80,
@@ -40,6 +42,13 @@ export interface UserStore {
   logoUrl: string;
   ownerName: string;
   ownerEmail: string;
+  stockAci?: number;
+  stockWalik?: number;
+  stockSeuhah?: number;
+  publicWebUrl?: string;
+  publicOrderEnabled?: boolean;
+  publicOrderSheetId?: string;
+  publicOrderAreaId?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -71,6 +80,11 @@ export interface MenuItem {
   imageUrl: string;
   variants: MenuVariant[];
   addons: MenuAddon[];
+  tahuAciPerPortion?: number;
+  tahuWalikPerPortion?: number;
+  tahuSeuhahPerPortion?: number;
+  extraAciPerAddon?: number;
+  extraWalikPerAddon?: number;
   isActive: boolean;
   sortOrder: number;
   createdAt?: Timestamp;
@@ -95,12 +109,51 @@ export interface Order {
   areaId: string;
   areaName: string;
   customerName: string;
+  customerPhone?: string;
   items: OrderItem[];
   notes: string;
   isPaid: boolean;
+  isProcessed?: boolean;
+  deductedAci?: number;
+  deductedWalik?: number;
+  deductedSeuhah?: number;
+  source?: 'manual' | 'customer';
   totalAmount: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface PublicStorefront {
+  storeId: string;
+  storeName: string;
+  logoUrl: string;
+  isOpen: boolean;
+  targetSheetId: string;
+  areas: { id: string; name: string }[];
+  menuItems: {
+    id: string;
+    name: string;
+    basePrice: number;
+    imageUrl: string;
+    variants: MenuVariant[];
+    addons: MenuAddon[];
+    isActive: boolean;
+  }[];
+  updatedAt?: Timestamp;
+}
+
+export interface PublicOrderSubmission {
+  id: string;
+  storeId: string;
+  sheetId: string;
+  areaId: string;
+  areaName: string;
+  customerName: string;
+  customerPhone: string;
+  items: OrderItem[];
+  notes: string;
+  totalAmount: number;
+  createdAt?: Timestamp;
 }
 
 export interface Expense {
@@ -114,4 +167,32 @@ export interface Expense {
   updatedAt?: Timestamp;
 }
 
-export type AppTab = 'orders' | 'dashboard' | 'menu' | 'settings';
+export type OperationalExpenseCategory =
+  | 'listrik_air'
+  | 'sewa'
+  | 'gaji'
+  | 'transport'
+  | 'operasional'
+  | 'lainnya';
+
+export interface OperationalExpense {
+  id: string;
+  ownerId: string;
+  sheetId?: string;
+  title: string;
+  category: OperationalExpenseCategory;
+  amount: number;
+  expenseDate: string; // YYYY-MM-DD
+  notes: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type AppTab =
+  | 'orders'
+  | 'dashboard'
+  | 'menu'
+  | 'settings'
+  | 'expenses'
+  | 'tahu_stock'
+  | 'ingredients';

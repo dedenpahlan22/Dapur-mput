@@ -1,0 +1,803 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  MapPin,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Trash2,
+} from 'lucide-react';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { DEFAULT_LOGO_URL } from '../data/defaults';
+import { db, isQuotaExceededError } from '../lib/firebase';
+import {
+  BLUEPRINT_LIMITS,
+  type OrderItem,
+  type PublicStorefront,
+} from '../types/mputpos';
+import {
+  createSafeId,
+  formatRp,
+  sanitizeNonNegNumber,
+  sanitizeStr,
+} from '../utils/format';
+import { FoodImage } from './FoodImage';
+
+interface CustomerOrderViewProps {
+  storeId: string;
+  fixedAreaId?: string | null;
+}
+
+export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
+  storeId,
+  fixedAreaId,
+}) => {
+  const [loading, setLoading] = useState(true);
+  const [storefront, setStorefront] = useState<PublicStorefront | null>(null);
+  const [loadError, setLoadError] = useState('');
+
+  // Cart & selection
+  const [items, setItems] = useState<OrderItem[]>([]);
+  const [configuringMenuId, setConfiguringMenuId] = useState<string | null>(
+    null
+  );
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
+  const [pickerQty, setPickerQty] = useState(1);
+
+  // Customer info
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [areaId, setAreaId] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [submittedSummary, setSubmittedSummary] = useState<{
+    customerName: string;
+    totalAmount: number;
+    items: OrderItem[];
+    areaName: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const cleanId = storeId.trim();
+    if (!BLUEPRINT_LIMITS.ID_REGEX.test(cleanId)) {
+      setLoadError('Link pemesanan tidak valid.');
+      setLoading(false);
+      return;
+    }
+
+    const unsub = onSnapshot(
+      doc(db, 'storefronts', cleanId),
+      (snap) => {
+        if (!snap.exists()) {
+          setStorefront(null);
+          setLoadError('Toko belum mengaktifkan pemesanan online.');
+        } else {
+          const data = snap.data() as PublicStorefront;
+          setStorefront(data);
+          setAreaId((prev) => {
+            if (fixedAreaId && data.areas?.some((a) => a.id === fixedAreaId)) {
+              return fixedAreaId;
+            }
+            if (prev && data.areas?.some((a) => a.id === prev)) return prev;
+            return data.areas?.[0]?.id || '';
+          });
+          setLoadError('');
+        }
+        setLoading(false);
+      },
+      () => {
+        setStorefront(null);
+        setLoadError('Pemesanan online sedang tutup atau link belum diaktifkan.');
+        setLoading(false);
+      }
+    );
+
+    return () => unsub();
+  }, [storeId, fixedAreaId]);
+
+  const lockedArea = useMemo(() => {
+    if (!fixedAreaId || !storefront?.areas) return null;
+    return storefront.areas.find((a) => a.id === fixedAreaId) || null;
+  }, [fixedAreaId, storefront]);
+
+  const activeMenus = useMemo(
+    () => (storefront?.menuItems || []).filter((m) => m.isActive),
+    [storefront]
+  );
+
+  const configuringMenu = useMemo(
+    () => activeMenus.find((m) => m.id === configuringMenuId) || null,
+    [activeMenus, configuringMenuId]
+  );
+
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (configuringMenuId && pickerRef.current) {
+      pickerRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [configuringMenuId]);
+
+  const totalAmount = useMemo(
+    () => items.reduce((s, it) => s + it.subtotal, 0),
+    [items]
+  );
+
+  const totalPortions = useMemo(
+    () => items.reduce((s, it) => s + it.qty, 0),
+    [items]
+  );
+
+  const handleTapMenu = (menu: PublicStorefront['menuItems'][number]) => {
+    const hasVariants = (menu.variants || []).length > 0;
+    const hasAddons = (menu.addons || []).length > 0;
+
+    if (!hasVariants && !hasAddons) {
+      setItems((prev) => {
+        const idx = prev.findIndex(
+          (p) =>
+            p.menuItemId === menu.id &&
+            !p.variantName &&
+            (!p.addonNames || p.addonNames.length === 0)
+        );
+        if (idx >= 0) {
+          const next = [...prev];
+          const qty = next[idx].qty + 1;
+          next[idx] = {
+            ...next[idx],
+            qty,
+            subtotal: qty * next[idx].unitPrice,
+          };
+          return next;
+        }
+        return [
+          ...prev,
+          {
+            lineId: createSafeId('line'),
+            menuItemId: menu.id,
+            menuName: menu.name,
+            variantName: '',
+            addonNames: [],
+            qty: 1,
+            unitPrice: menu.basePrice,
+            subtotal: menu.basePrice,
+          },
+        ];
+      });
+      return;
+    }
+
+    setConfiguringMenuId(menu.id);
+    setSelectedVariantIdx(0);
+    setSelectedAddonIds([]);
+    setPickerQty(1);
+  };
+
+  const handleConfirmConfigured = () => {
+    if (!configuringMenu) return;
+    const variant = configuringMenu.variants?.[selectedVariantIdx];
+    const variantName = variant ? variant.name : '';
+    const variantDelta = variant ? variant.priceDelta : 0;
+
+    const chosenAddons = (configuringMenu.addons || []).filter((a) =>
+      selectedAddonIds.includes(a.id)
+    );
+    const addonNames = chosenAddons.map((a) => a.name);
+    const addonsTotal = chosenAddons.reduce((s, a) => s + a.price, 0);
+    const unitPrice = Math.max(
+      0,
+      configuringMenu.basePrice + variantDelta + addonsTotal
+    );
+
+    setItems((prev) => {
+      const addonKey = [...addonNames].sort().join('|');
+      const idx = prev.findIndex(
+        (p) =>
+          p.menuItemId === configuringMenu.id &&
+          p.variantName === variantName &&
+          [...(p.addonNames || [])].sort().join('|') === addonKey
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        const qty = next[idx].qty + pickerQty;
+        next[idx] = {
+          ...next[idx],
+          qty,
+          subtotal: qty * next[idx].unitPrice,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          lineId: createSafeId('line'),
+          menuItemId: configuringMenu.id,
+          menuName: configuringMenu.name,
+          variantName,
+          addonNames,
+          qty: pickerQty,
+          unitPrice,
+          subtotal: pickerQty * unitPrice,
+        },
+      ];
+    });
+
+    setConfiguringMenuId(null);
+  };
+
+  const updateLineQty = (lineId: string, delta: number) => {
+    setItems((prev) =>
+      prev
+        .map((it) => {
+          if (it.lineId !== lineId) return it;
+          const qty = it.qty + delta;
+          if (qty <= 0) return null;
+          return { ...it, qty, subtotal: qty * it.unitPrice };
+        })
+        .filter(Boolean) as OrderItem[]
+    );
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!storefront) return;
+    setSubmitError('');
+
+    if (!customerName.trim()) {
+      setSubmitError('Nama Anda wajib diisi.');
+      return;
+    }
+    if (items.length === 0) {
+      setSubmitError('Silakan pilih minimal 1 menu terlebih dahulu.');
+      return;
+    }
+
+    const chosenArea =
+      lockedArea ||
+      storefront.areas?.find((a) => a.id === areaId) ||
+      storefront.areas?.[0] || { id: 'area_default', name: 'Umum' };
+
+    const cleanItems = items
+      .slice(0, BLUEPRINT_LIMITS.ORDER_ITEMS_MAX)
+      .map((it) => {
+        const qty = Math.max(1, sanitizeNonNegNumber(it.qty));
+        const unitPrice = sanitizeNonNegNumber(it.unitPrice);
+        return {
+          ...it,
+          qty,
+          unitPrice,
+          subtotal: qty * unitPrice,
+        };
+      });
+    const cleanTotal = cleanItems.reduce((s, it) => s + it.subtotal, 0);
+    const cleanName =
+      sanitizeStr(customerName, BLUEPRINT_LIMITS.CUSTOMER_NAME_MAX) ||
+      'Pelanggan';
+
+    setSubmitting(true);
+    try {
+      const publicOrderId = createSafeId('po');
+      await setDoc(
+        doc(db, 'storefronts', storefront.storeId, 'publicOrders', publicOrderId),
+        {
+          storeId: storefront.storeId,
+          sheetId: storefront.targetSheetId,
+          areaId: chosenArea.id,
+          areaName: sanitizeStr(chosenArea.name, BLUEPRINT_LIMITS.AREA_NAME_MAX),
+          customerName: cleanName,
+          customerPhone: sanitizeStr(
+            customerPhone,
+            BLUEPRINT_LIMITS.CUSTOMER_PHONE_MAX
+          ),
+          items: cleanItems,
+          notes: sanitizeStr(notes, BLUEPRINT_LIMITS.NOTES_MAX),
+          totalAmount: cleanTotal,
+          createdAt: serverTimestamp(),
+        }
+      );
+
+      setSubmittedSummary({
+        customerName: cleanName,
+        totalAmount: cleanTotal,
+        items: cleanItems,
+        areaName: chosenArea.name,
+      });
+      setItems([]);
+      setNotes('');
+    } catch (err) {
+      setSubmitError(
+        isQuotaExceededError(err)
+          ? 'Kuota harian database toko sedang penuh. Silakan hubungi penjual via WhatsApp untuk mengirim pesanan.'
+          : 'Gagal mengirim pesanan. Pastikan koneksi internet aktif dan toko masih buka.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-orange-100 animate-pulse" />
+          <p className="text-sm font-semibold text-slate-600">
+            Memuat daftar menu...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !storefront || !storefront.isOpen) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl border border-slate-200 bg-white p-7 text-center space-y-3 shadow-sm">
+          <ShoppingBag className="mx-auto h-10 w-10 text-slate-400" />
+          <h1 className="font-display text-lg font-bold text-slate-900">
+            Pemesanan Online Belum Dibuka
+          </h1>
+          <p className="text-sm text-slate-500">
+            {loadError ||
+              'Saat ini toko sedang menutup pemesanan melalui link. Silakan hubungi penjual secara langsung.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (submittedSummary) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-3xl border border-emerald-200 bg-white p-6 sm:p-7 space-y-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 shrink-0">
+              <CheckCircle2 className="h-7 w-7" />
+            </div>
+            <div>
+              <h1 className="font-display text-lg font-extrabold text-slate-900">
+                Pesanan Terkirim!
+              </h1>
+              <p className="text-xs text-slate-500">
+                Pesanan Anda otomatis masuk ke daftar pesanan {storefront.storeName}.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Pemesan</span>
+              <strong className="text-slate-900">
+                {submittedSummary.customerName}
+              </strong>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Area</span>
+              <strong className="text-slate-900">
+                {submittedSummary.areaName}
+              </strong>
+            </div>
+            <div className="border-t border-slate-200 pt-2 space-y-1">
+              {submittedSummary.items.map((it) => (
+                <div key={it.lineId} className="flex justify-between gap-2">
+                  <span className="text-slate-700">
+                    {it.qty}x {it.menuName}
+                    {it.variantName ? ` (${it.variantName})` : ''}
+                    {it.addonNames?.length
+                      ? ` + ${it.addonNames.join(', ')}`
+                      : ''}
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {formatRp(it.subtotal)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-900">
+              <span>Total</span>
+              <span className="font-mono text-orange-600">
+                {formatRp(submittedSummary.totalAmount)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSubmittedSummary(null)}
+            className="w-full rounded-xl bg-orange-600 py-3 text-sm font-bold text-white hover:bg-orange-700 min-h-[46px]"
+          >
+            Pesan Lagi
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-12">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-3xl items-center justify-between gap-3 px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FoodImage
+              src={storefront.logoUrl || DEFAULT_LOGO_URL}
+              alt={storefront.storeName}
+              className="h-9 w-9 rounded-xl border border-slate-200 shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="font-display text-base font-extrabold text-slate-900 truncate">
+                {storefront.storeName}
+              </h1>
+              <p className="text-[11px] font-semibold text-emerald-700">
+                Buka · Pesan Menu Online
+              </p>
+            </div>
+          </div>
+
+          {totalPortions > 0 && (
+            <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-mono text-xs font-extrabold text-orange-700 border border-orange-200 shrink-0">
+              {totalPortions} porsi · {formatRp(totalAmount)}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 py-5 space-y-5">
+        {/* Cart & Checkout Form (Top) */}
+        <form
+          onSubmit={handleSubmitOrder}
+          className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4"
+        >
+          <h2 className="font-display text-base font-bold text-slate-900">
+            Ringkasan & Data Pemesan
+          </h2>
+
+          {items.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500">
+              Belum ada menu dipilih. Ketuk salah satu menu di bawah.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-slate-50/50">
+              {items.map((item) => {
+                const detail = [
+                  item.variantName,
+                  ...(item.addonNames || []),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div
+                    key={item.lineId}
+                    className="flex items-center justify-between gap-2 p-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {item.menuName}
+                      </p>
+                      {detail && (
+                        <p className="text-xs text-slate-500 truncate">{detail}</p>
+                      )}
+                      <p className="font-mono text-xs font-semibold text-orange-600 mt-0.5">
+                        {formatRp(item.subtotal)}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateLineQty(item.lineId, -1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-6 text-center font-mono text-xs font-bold text-slate-900">
+                          {item.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateLineQty(item.lineId, 1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItems((prev) =>
+                            prev.filter((p) => p.lineId !== item.lineId)
+                          )
+                        }
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {submitError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+              {submitError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Nama Anda *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Contoh: Ibu Rina"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                No. WhatsApp / HP
+              </label>
+              <input
+                type="tel"
+                maxLength={30}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="Contoh: 0812..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
+              />
+            </div>
+
+            {lockedArea ? (
+              <div className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50/70 px-3.5 py-2.5 text-xs">
+                <MapPin className="h-4 w-4 text-orange-600 shrink-0" />
+                <span className="text-slate-600">Area Pengiriman:</span>
+                <strong className="font-bold text-slate-900">
+                  {lockedArea.name}
+                </strong>
+              </div>
+            ) : (
+              storefront.areas &&
+              storefront.areas.length > 0 && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Pilih Area Pengantaran / Ambil
+                  </label>
+                  <select
+                    value={areaId}
+                    onChange={(e) => setAreaId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
+                  >
+                    {storefront.areas.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
+            )}
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Catatan Pesanan (opsional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Contoh: Cabe dipisah, alamat blok C no 5"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-4">
+            <div>
+              <p className="text-[11px] font-medium text-slate-500">
+                Total Pesanan
+              </p>
+              <p className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
+                {formatRp(totalAmount)}
+              </p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting || items.length === 0}
+              className="rounded-xl bg-orange-600 px-6 py-3 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-60 min-h-[46px]"
+            >
+              {submitting ? 'Mengirim...' : 'Kirim Pesanan'}
+            </button>
+          </div>
+        </form>
+
+        {/* Menu Catalog Grid (Bottom — matching Catat Pesanan Baru layout & order) */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold text-slate-700">
+              Pilih Menu Makanan & Minuman
+            </h2>
+            <span className="text-[11px] text-slate-400">
+              Ketuk menu untuk menambah
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+            {activeMenus.map((menu) => {
+              const countInCart = items
+                .filter((i) => i.menuItemId === menu.id)
+                .reduce((s, i) => s + i.qty, 0);
+              return (
+                <button
+                  key={menu.id}
+                  type="button"
+                  onClick={() => handleTapMenu(menu)}
+                  className={`group flex items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-all active:scale-[0.98] min-h-[64px] ${
+                    countInCart > 0
+                      ? 'border-orange-400 bg-orange-50/50'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <FoodImage
+                    src={menu.imageUrl}
+                    alt={menu.name}
+                    className="h-12 w-12 shrink-0 rounded-xl border border-slate-100"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {menu.name}
+                    </p>
+                    <p className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
+                      {formatRp(menu.basePrice)}
+                    </p>
+                    {(menu.variants.length > 0 || menu.addons.length > 0) && (
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Ada pilihan
+                      </p>
+                    )}
+                  </div>
+                  {countInCart > 0 && (
+                    <span className="flex h-6 min-w-[24px] items-center justify-center rounded-lg bg-orange-600 px-1.5 font-mono text-xs font-bold text-white tabular-nums">
+                      {countInCart}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Inline Variant/Addon Picker */}
+          {configuringMenu && (
+            <div
+              ref={pickerRef}
+              className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Atur Pilihan: {configuringMenu.name}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Harga dasar {formatRp(configuringMenu.basePrice)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfiguringMenuId(null)}
+                  className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white"
+                >
+                  Tutup
+                </button>
+              </div>
+
+              {configuringMenu.variants.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                    Pilihan
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {configuringMenu.variants.map((v, idx) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setSelectedVariantIdx(idx)}
+                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
+                          selectedVariantIdx === idx
+                            ? 'bg-orange-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        {v.name}
+                        {v.priceDelta > 0 && ` (+${formatRp(v.priceDelta)})`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {configuringMenu.addons.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                    Tambahan (opsional)
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {configuringMenu.addons.map((addon) => {
+                      const checked = selectedAddonIds.includes(addon.id);
+                      return (
+                        <button
+                          key={addon.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedAddonIds((prev) =>
+                              checked
+                                ? prev.filter((id) => id !== addon.id)
+                                : [...prev, addon.id]
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
+                            checked
+                              ? 'bg-slate-900 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {checked && <Check className="h-3.5 w-3.5" />}
+                          <span>{addon.name}</span>
+                          {addon.price > 0 && (
+                            <span className="font-mono opacity-80">
+                              +{formatRp(addon.price)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-3 pt-1">
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <span className="w-7 text-center font-mono text-sm font-bold text-slate-900">
+                    {pickerQty}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPickerQty((q) => q + 1)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleConfirmConfigured}
+                  className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
+                >
+                  Tambahkan
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+};

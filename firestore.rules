@@ -42,9 +42,19 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(userId)/areas/$(areaId));
     }
 
+    function storefrontIsOpen(userId) {
+      return exists(/databases/$(database)/documents/storefronts/$(userId))
+        && get(/databases/$(database)/documents/storefronts/$(userId)).data.isOpen == true;
+    }
+
     function isValidUserStore(data, userId) {
       return data.keys().hasAll(['ownerId', 'storeName', 'logoUrl', 'ownerName', 'ownerEmail', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'storeName', 'logoUrl', 'ownerName', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'storeName', 'logoUrl', 'ownerName', 'ownerEmail',
+          'stockAci', 'stockWalik', 'stockSeuhah',
+          'publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'publicOrderAreaId',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
@@ -52,6 +62,13 @@ service cloud.firestore {
         && data.logoUrl is string && data.logoUrl.size() <= 220000
         && data.ownerName is string && data.ownerName.size() <= 100
         && data.ownerEmail is string && data.ownerEmail.size() <= 150
+        && (!('stockAci' in data) || (data.stockAci is number && data.stockAci >= 0 && data.stockAci <= 1000000))
+        && (!('stockWalik' in data) || (data.stockWalik is number && data.stockWalik >= 0 && data.stockWalik <= 1000000))
+        && (!('stockSeuhah' in data) || (data.stockSeuhah is number && data.stockSeuhah >= 0 && data.stockSeuhah <= 1000000))
+        && (!('publicWebUrl' in data) || (data.publicWebUrl is string && data.publicWebUrl.size() <= 300))
+        && (!('publicOrderEnabled' in data) || data.publicOrderEnabled is bool)
+        && (!('publicOrderSheetId' in data) || (data.publicOrderSheetId is string && data.publicOrderSheetId.size() <= 128))
+        && (!('publicOrderAreaId' in data) || (data.publicOrderAreaId is string && data.publicOrderAreaId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -83,7 +100,11 @@ service cloud.firestore {
 
     function isValidMenuItem(data, userId) {
       return data.keys().hasAll(['ownerId', 'name', 'basePrice', 'imageUrl', 'variants', 'addons', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'name', 'basePrice', 'imageUrl', 'variants', 'addons', 'isActive', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'basePrice', 'imageUrl', 'variants', 'addons',
+          'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon',
+          'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
@@ -94,6 +115,11 @@ service cloud.firestore {
         && (data.variants.size() == 0 || data.variants[0] is map)
         && data.addons is list && data.addons.size() <= 20
         && (data.addons.size() == 0 || data.addons[0] is map)
+        && (!('tahuAciPerPortion' in data) || (data.tahuAciPerPortion is number && data.tahuAciPerPortion >= 0 && data.tahuAciPerPortion <= 1000))
+        && (!('tahuWalikPerPortion' in data) || (data.tahuWalikPerPortion is number && data.tahuWalikPerPortion >= 0 && data.tahuWalikPerPortion <= 1000))
+        && (!('tahuSeuhahPerPortion' in data) || (data.tahuSeuhahPerPortion is number && data.tahuSeuhahPerPortion >= 0 && data.tahuSeuhahPerPortion <= 1000))
+        && (!('extraAciPerAddon' in data) || (data.extraAciPerAddon is number && data.extraAciPerAddon >= 0 && data.extraAciPerAddon <= 1000))
+        && (!('extraWalikPerAddon' in data) || (data.extraWalikPerAddon is number && data.extraWalikPerAddon >= 0 && data.extraWalikPerAddon <= 1000))
         && data.isActive is bool
         && data.sortOrder is number && data.sortOrder >= 0
         && data.createdAt is timestamp
@@ -102,7 +128,12 @@ service cloud.firestore {
 
     function isValidOrder(data, userId) {
       return data.keys().hasAll(['ownerId', 'sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'sheetId', 'areaId', 'areaName', 'customerName', 'customerPhone',
+          'items', 'notes', 'isPaid', 'isProcessed',
+          'deductedAci', 'deductedWalik', 'deductedSeuhah',
+          'source', 'totalAmount', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
@@ -110,10 +141,16 @@ service cloud.firestore {
         && isValidId(data.areaId)
         && data.areaName is string && data.areaName.size() <= 50
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
         && data.items[0] is map
         && data.notes is string && data.notes.size() <= 500
         && data.isPaid is bool
+        && (!('isProcessed' in data) || data.isProcessed is bool)
+        && (!('deductedAci' in data) || (data.deductedAci is number && data.deductedAci >= 0 && data.deductedAci <= 100000))
+        && (!('deductedWalik' in data) || (data.deductedWalik is number && data.deductedWalik >= 0 && data.deductedWalik <= 100000))
+        && (!('deductedSeuhah' in data) || (data.deductedSeuhah is number && data.deductedSeuhah >= 0 && data.deductedSeuhah <= 100000))
+        && (!('source' in data) || data.source in ['manual', 'customer'])
         && data.totalAmount is number && data.totalAmount >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -133,6 +170,56 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOperationalExpense(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'amount', 'expenseDate', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sheetId', 'title', 'category', 'amount', 'expenseDate', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && (!('sheetId' in data) || isValidId(data.sheetId))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.category in ['listrik_air', 'sewa', 'gaji', 'transport', 'operasional', 'lainnya']
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000000
+        && data.expenseDate is string && data.expenseDate.size() == 10 && data.expenseDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.notes is string && data.notes.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorefront(data, userId) {
+      return data.keys().hasAll(['storeId', 'storeName', 'logoUrl', 'isOpen', 'targetSheetId', 'areas', 'menuItems', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'storeName', 'logoUrl', 'isOpen', 'targetSheetId', 'areas', 'menuItems', 'updatedAt'])
+        && isValidId(data.storeId)
+        && data.storeId == userId
+        && data.storeId == request.auth.uid
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80
+        && data.logoUrl is string && data.logoUrl.size() <= 220000
+        && data.isOpen is bool
+        && isValidId(data.targetSheetId)
+        && data.areas is list && data.areas.size() <= 50
+        && (data.areas.size() == 0 || data.areas[0] is map)
+        && data.menuItems is list && data.menuItems.size() <= 100
+        && (data.menuItems.size() == 0 || data.menuItems[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicOrder(data, userId) {
+      return data.keys().hasAll(['storeId', 'sheetId', 'areaId', 'areaName', 'customerName', 'customerPhone', 'items', 'notes', 'totalAmount', 'createdAt'])
+        && data.keys().hasOnly(['storeId', 'sheetId', 'areaId', 'areaName', 'customerName', 'customerPhone', 'items', 'notes', 'totalAmount', 'createdAt'])
+        && isValidId(data.storeId)
+        && data.storeId == userId
+        && isValidId(data.sheetId)
+        && isValidId(data.areaId)
+        && data.areaName is string && data.areaName.size() <= 50
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() <= 30
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.items[0] is map
+        && data.notes is string && data.notes.size() <= 500
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && data.createdAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -149,7 +236,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'logoUrl', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerEmail', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerEmail', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['stockAci', 'stockWalik', 'stockSeuhah', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'publicOrderAreaId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicOrderEnabled', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicOrderSheetId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicOrderAreaId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicWebUrl', 'updatedAt'])
         );
       allow delete: if false;
 
@@ -217,6 +311,8 @@ service cloud.firestore {
           && userStoreExists(userId)
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'basePrice', 'imageUrl', 'variants', 'addons', 'isActive', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'isActive', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon', 'isActive', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
           );
@@ -245,8 +341,11 @@ service cloud.firestore {
           && (incoming().areaId == existing().areaId || areaExists(userId, incoming().areaId))
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['isPaid', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isProcessed', 'deductedAci', 'deductedWalik', 'deductedSeuhah', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isProcessed', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['areaName', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'isProcessed', 'totalAmount', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId) && userStoreExists(userId);
       }
@@ -273,6 +372,61 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'unitNote', 'amount', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(expenseId) && isOwner(userId) && userStoreExists(userId);
+      }
+
+      match /operationalExpenses/{expenseId} {
+        allow get: if isValidId(userId) && isValidId(expenseId) && isOwner(userId) && userStoreExists(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(expenseId)
+          && isOwner(userId)
+          && isValidOperationalExpense(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userStoreExists(userId)
+          && ('sheetId' in incoming())
+          && sheetExists(userId, incoming().sheetId);
+        allow update: if isValidId(userId) && isValidId(expenseId)
+          && isOwner(userId)
+          && isValidOperationalExpense(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userStoreExists(userId)
+          && ('sheetId' in incoming())
+          && sheetExists(userId, incoming().sheetId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'title', 'category', 'amount', 'expenseDate', 'notes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'expenseDate', 'notes', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(expenseId) && isOwner(userId) && userStoreExists(userId);
+      }
+    }
+
+    match /storefronts/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || resource.data.isOpen == true);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidStorefront(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && userStoreExists(userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidStorefront(incoming(), userId)
+        && incoming().storeId == existing().storeId
+        && incoming().updatedAt == request.time
+        && userStoreExists(userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /publicOrders/{publicOrderId} {
+        allow get: if isValidId(userId) && isValidId(publicOrderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.storeId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(publicOrderId)
+          && isValidPublicOrder(incoming(), userId)
+          && incoming().createdAt == request.time
+          && storefrontIsOpen(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(publicOrderId) && isOwner(userId);
       }
     }
   }

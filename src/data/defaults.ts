@@ -9,6 +9,11 @@ export interface DefaultMenuSeed {
   imageUrl: string;
   variants: MenuVariant[];
   addons: MenuAddon[];
+  tahuAciPerPortion: number;
+  tahuWalikPerPortion: number;
+  tahuSeuhahPerPortion: number;
+  extraAciPerAddon: number;
+  extraWalikPerAddon: number;
   sortOrder: number;
 }
 
@@ -22,7 +27,12 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
       { id: 'var_matang', name: 'Matang', priceDelta: 0 },
       { id: 'var_mentah', name: 'Mentah', priceDelta: 0 },
     ],
-    addons: [],
+    addons: [{ id: 'add_porsi_plus', name: 'Porsi +', price: 3000 }],
+    tahuAciPerPortion: 0,
+    tahuWalikPerPortion: 6,
+    tahuSeuhahPerPortion: 0,
+    extraAciPerAddon: 0,
+    extraWalikPerAddon: 2,
     sortOrder: 1,
   },
   {
@@ -32,10 +42,52 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
     variants: [{ id: 'var_normal', name: 'Normal', priceDelta: 0 }],
     addons: [
-      { id: 'add_porsi_plus', name: 'Porsi ++', price: 3000 },
+      { id: 'add_porsi_plus', name: 'Porsi +', price: 3000 },
       { id: 'add_cabe_plus', name: 'Cabe ++', price: 1000 },
     ],
+    tahuAciPerPortion: 6,
+    tahuWalikPerPortion: 0,
+    tahuSeuhahPerPortion: 0,
+    extraAciPerAddon: 2,
+    extraWalikPerAddon: 0,
     sortOrder: 2,
+  },
+  {
+    id: 'menu_tahu_kocek_mix_walik',
+    name: 'Tahu Kocek Mix Walik',
+    basePrice: 12000,
+    imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
+    variants: [
+      { id: 'var_matang', name: 'Matang', priceDelta: 0 },
+      { id: 'var_mentah', name: 'Mentah', priceDelta: 0 },
+    ],
+    addons: [
+      { id: 'add_porsi_plus', name: 'Porsi +', price: 3000 },
+      { id: 'add_cabe_plus', name: 'Cabe ++', price: 1000 },
+    ],
+    tahuAciPerPortion: 3,
+    tahuWalikPerPortion: 3,
+    tahuSeuhahPerPortion: 0,
+    extraAciPerAddon: 1,
+    extraWalikPerAddon: 1,
+    sortOrder: 3,
+  },
+  {
+    id: 'menu_tahu_mie_kocek',
+    name: 'Tahu Mie Kocek',
+    basePrice: 12000,
+    imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
+    variants: [{ id: 'var_normal', name: 'Normal', priceDelta: 0 }],
+    addons: [
+      { id: 'add_porsi_plus', name: 'Porsi +', price: 3000 },
+      { id: 'add_cabe_plus', name: 'Cabe ++', price: 1000 },
+    ],
+    tahuAciPerPortion: 6,
+    tahuWalikPerPortion: 0,
+    tahuSeuhahPerPortion: 0,
+    extraAciPerAddon: 2,
+    extraWalikPerAddon: 0,
+    sortOrder: 4,
   },
   {
     id: 'menu_tahu_seuhah',
@@ -44,7 +96,12 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     imageUrl: '/src/assets/images/menu_tahu_seuhah_1794996349128.jpg',
     variants: [],
     addons: [],
-    sortOrder: 3,
+    tahuAciPerPortion: 0,
+    tahuWalikPerPortion: 0,
+    tahuSeuhahPerPortion: 6,
+    extraAciPerAddon: 0,
+    extraWalikPerAddon: 0,
+    sortOrder: 5,
   },
   {
     id: 'menu_mango_sago',
@@ -53,7 +110,12 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     imageUrl: '/src/assets/images/menu_mango_sago_1794996350860.jpg',
     variants: [],
     addons: [],
-    sortOrder: 4,
+    tahuAciPerPortion: 0,
+    tahuWalikPerPortion: 0,
+    tahuSeuhahPerPortion: 0,
+    extraAciPerAddon: 0,
+    extraWalikPerAddon: 0,
+    sortOrder: 6,
   },
 ];
 
@@ -72,6 +134,6 @@ export const DEFAULT_AREAS = [
 export const DEFAULT_INGREDIENT_TEMPLATES = [
   { name: 'Terigu', unitNote: '1 kg', amount: 13000 },
   { name: 'Sagu', unitNote: '1 kg', amount: 14000 },
-  { name: 'Tahu', unitNote: '1 papan / paket', amount: 25000 },
+  { name: 'Tahu Pong', unitNote: 'Rp 5.000 / 12 pcs', amount: 25000 },
   { name: 'Ayam', unitNote: '1/2 kg', amount: 20000 },
 ];

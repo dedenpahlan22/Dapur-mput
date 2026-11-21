@@ -2,7 +2,7 @@
   "entities": {
     "UserStore": {
       "title": "UserStore",
-      "description": "Store profile and branding settings owned by an authenticated Google user.",
+      "description": "Store profile, tahu stock levels, public order link settings, and branding owned by an authenticated user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -27,6 +27,30 @@
           "type": "string",
           "format": "email",
           "maxLength": 150
+        },
+        "stockAci": {
+          "type": "number"
+        },
+        "stockWalik": {
+          "type": "number"
+        },
+        "stockSeuhah": {
+          "type": "number"
+        },
+        "publicWebUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "publicOrderEnabled": {
+          "type": "boolean"
+        },
+        "publicOrderSheetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "publicOrderAreaId": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
@@ -124,7 +148,7 @@
     },
     "MenuItem": {
       "title": "MenuItem",
-      "description": "Sellable food or drink item with editable price, custom image, variants, and add-ons.",
+      "description": "Sellable food or drink item with editable price, custom image, tahu recipe piece counts, variants, and add-ons.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -150,7 +174,22 @@
         },
         "addons": {
           "type": "array",
-          "description": "Multi-select or optional add-ons such as Porsi ++ or Cabe ++."
+          "description": "Multi-select or optional add-ons such as Porsi + or Cabe ++."
+        },
+        "tahuAciPerPortion": {
+          "type": "number"
+        },
+        "tahuWalikPerPortion": {
+          "type": "number"
+        },
+        "tahuSeuhahPerPortion": {
+          "type": "number"
+        },
+        "extraAciPerAddon": {
+          "type": "number"
+        },
+        "extraWalikPerAddon": {
+          "type": "number"
         },
         "isActive": {
           "type": "boolean"
@@ -182,7 +221,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer food order belonging to a sheet and area with payment status and notes.",
+      "description": "Customer food order belonging to a sheet and area with payment status, processing status, deducted stock tracking, and notes.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -209,6 +248,10 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
         "items": {
           "type": "array",
           "description": "Ordered menu line items."
@@ -219,6 +262,22 @@
         },
         "isPaid": {
           "type": "boolean"
+        },
+        "isProcessed": {
+          "type": "boolean"
+        },
+        "deductedAci": {
+          "type": "number"
+        },
+        "deductedWalik": {
+          "type": "number"
+        },
+        "deductedSeuhah": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "customer"]
         },
         "totalAmount": {
           "type": "number"
@@ -291,12 +350,179 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "OperationalExpense": {
+      "title": "OperationalExpense",
+      "description": "General operational expense entry linked to a sheet and categorized by type and date (utilities, rent, salary, transport, operational, other).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sheetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["listrik_air", "sewa", "gaji", "transport", "operasional", "lainnya"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "expenseDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sheetId",
+        "title",
+        "category",
+        "amount",
+        "expenseDate",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicStorefront": {
+      "title": "PublicStorefront",
+      "description": "PII-free public storefront menu and delivery area summary for customer self-ordering via shared link.",
+      "type": "object",
+      "properties": {
+        "storeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "targetSheetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "areas": {
+          "type": "array"
+        },
+        "menuItems": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeId",
+        "storeName",
+        "logoUrl",
+        "isOpen",
+        "targetSheetId",
+        "areas",
+        "menuItems",
+        "updatedAt"
+      ]
+    },
+    "PublicOrderSubmission": {
+      "title": "PublicOrderSubmission",
+      "description": "Write-only customer order intake queue synchronized automatically into the seller's MputPos orders.",
+      "type": "object",
+      "properties": {
+        "storeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sheetId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "areaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "areaName": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "items": {
+          "type": "array"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeId",
+        "sheetId",
+        "areaId",
+        "areaName",
+        "customerName",
+        "customerPhone",
+        "items",
+        "notes",
+        "totalAmount",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserStore" },
-      "description": "Store profile and branding settings for each authenticated user."
+      "description": "Store profile, tahu stock, and branding settings for each authenticated user."
     },
     "/users/{userId}/sheets/{sheetId}": {
       "schema": { "$ref": "#/entities/Sheet" },
@@ -308,7 +534,7 @@
     },
     "/users/{userId}/menuItems/{menuItemId}": {
       "schema": { "$ref": "#/entities/MenuItem" },
-      "description": "Editable food menu items and pricing."
+      "description": "Editable food menu items, pricing, and tahu piece recipes."
     },
     "/users/{userId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
@@ -317,6 +543,18 @@
     "/users/{userId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },
       "description": "Ingredient and modal cost items per sheet."
+    },
+    "/users/{userId}/operationalExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/OperationalExpense" },
+      "description": "Categorized operational expenses (electricity, rent, salary, transport, operational, other)."
+    },
+    "/storefronts/{userId}": {
+      "schema": { "$ref": "#/entities/PublicStorefront" },
+      "description": "PII-free public storefront menu & area configuration for shared customer links."
+    },
+    "/storefronts/{userId}/publicOrders/{publicOrderId}": {
+      "schema": { "$ref": "#/entities/PublicOrderSubmission" },
+      "description": "Write-only customer order submissions synced into the owner's private orders."
     }
   }
 }

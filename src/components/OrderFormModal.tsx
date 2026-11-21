@@ -33,6 +33,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
     activeSheetId,
     createOrder,
     updateOrder,
+    toggleOrderProcessed,
   } = useStore();
 
   const [customerName, setCustomerName] = useState('');
@@ -40,6 +41,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   const [areaId, setAreaId] = useState('');
   const [notes, setNotes] = useState('');
   const [isPaid, setIsPaid] = useState(false);
+  const [isProcessed, setIsProcessed] = useState(false);
   const [items, setItems] = useState<OrderItem[]>([]);
 
   // Active menu item option picker state
@@ -62,6 +64,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       setAreaId(editingOrder.areaId || areas[0]?.id || '');
       setNotes(editingOrder.notes || '');
       setIsPaid(editingOrder.isPaid);
+      setIsProcessed(Boolean(editingOrder.isProcessed));
       setItems(editingOrder.items.map((it) => ({ ...it })));
     } else {
       setCustomerName('');
@@ -69,6 +72,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       setAreaId(areas[0]?.id || '');
       setNotes('');
       setIsPaid(false);
+      setIsProcessed(false);
       setItems([]);
     }
   }, [isOpen, editingOrder, activeSheetId, sheets, areas]);
@@ -251,8 +255,11 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       };
       if (editingOrder) {
         await updateOrder(editingOrder.id, payload);
+        if (Boolean(editingOrder.isProcessed) !== isProcessed) {
+          await toggleOrderProcessed(editingOrder.id, isProcessed);
+        }
       } else {
-        await createOrder(payload);
+        await createOrder({ ...payload, isProcessed: false });
       }
       onClose();
     } catch (err) {
@@ -630,35 +637,69 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
             />
           </div>
 
-          {/* Payment Status */}
-          <div>
-            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Status Pembayaran
-            </span>
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setIsPaid(false)}
-                className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
-                  !isPaid
-                    ? 'bg-white text-rose-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Belum Bayar
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPaid(true)}
-                className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
-                  isPaid
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Sudah Bayar (Lunas)
-              </button>
+          {/* Payment & Process Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Status Pembayaran
+              </span>
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setIsPaid(false)}
+                  className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
+                    !isPaid
+                      ? 'bg-white text-rose-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Belum Bayar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPaid(true)}
+                  className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
+                    isPaid
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sudah Bayar
+                </button>
+              </div>
             </div>
+
+            {editingOrder && (
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Status Proses
+                </span>
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsProcessed(false)}
+                    className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
+                      !isProcessed
+                        ? 'bg-white text-amber-800 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Belum Proses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsProcessed(true)}
+                    className={`rounded-lg py-2.5 text-xs font-bold transition-all min-h-[42px] ${
+                      isProcessed
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Sudah Proses
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </form>
 

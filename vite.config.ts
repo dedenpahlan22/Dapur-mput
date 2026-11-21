@@ -12,14 +12,14 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'MputPos — Pesanan & Modal Kuliner',
           short_name: 'MputPos',
           description: 'Aplikasi kasir dan daftar pesanan makanan MputPos dengan hitung modal, omset, sheet tanggal, filter area, dan ekspor spreadsheet.',
           theme_color: '#EA580C',
-          background_color: '#F8FAFC',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait',
           lang: 'id',
