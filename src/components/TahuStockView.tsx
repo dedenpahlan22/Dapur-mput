@@ -40,7 +40,7 @@ export const TahuStockView: React.FC<TahuStockViewProps> = ({ onBack }) => {
               <Calculator className="h-5 w-5" />
             </span>
             <h1 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 truncate">
-              Stok & Belanja Tahu Pong
+              Stok Tahu, Pong & Dessert
             </h1>
           </div>
         </div>

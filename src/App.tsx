@@ -71,7 +71,7 @@ const BRAND_MENU_ITEMS: {
   {
     id: 'tahu_stock',
     label: 'Stok & Tahu Pong',
-    description: 'Stok tahu, belanja tahu pong & rekap',
+    description: 'Stok tahu, belanja pong & stok dessert',
     icon: Calculator,
   },
   {

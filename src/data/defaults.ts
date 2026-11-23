@@ -2,9 +2,12 @@ import type { MenuAddon, MenuVariant } from '../types/mputpos';
 
 export const DEFAULT_LOGO_URL = '/src/assets/images/mputpos_logo_1794996347197.jpg';
 
+export const DEFAULT_MENU_CATEGORIES: string[] = ['Makanan', 'Dessert'];
+
 export interface DefaultMenuSeed {
   id: string;
   name: string;
+  category: string;
   basePrice: number;
   imageUrl: string;
   variants: MenuVariant[];
@@ -14,6 +17,9 @@ export interface DefaultMenuSeed {
   tahuSeuhahPerPortion: number;
   extraAciPerAddon: number;
   extraWalikPerAddon: number;
+  trackStock: boolean;
+  stockQty: number;
+  stockPerPortion: number;
   sortOrder: number;
 }
 
@@ -21,6 +27,7 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
   {
     id: 'menu_tahu_walik',
     name: 'Tahu Walik',
+    category: 'Makanan',
     basePrice: 12000,
     imageUrl: '/src/assets/images/menu_tahu_walik_1794996347559.jpg',
     variants: [
@@ -33,11 +40,15 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 0,
     extraAciPerAddon: 0,
     extraWalikPerAddon: 2,
+    trackStock: false,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 1,
   },
   {
     id: 'menu_tahu_kocek',
     name: 'Tahu Kocek',
+    category: 'Makanan',
     basePrice: 10000,
     imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
     variants: [{ id: 'var_normal', name: 'Normal', priceDelta: 0 }],
@@ -50,11 +61,15 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 0,
     extraAciPerAddon: 2,
     extraWalikPerAddon: 0,
+    trackStock: false,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 2,
   },
   {
     id: 'menu_tahu_kocek_mix_walik',
     name: 'Tahu Kocek Mix Walik',
+    category: 'Makanan',
     basePrice: 12000,
     imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
     variants: [
@@ -70,11 +85,15 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 0,
     extraAciPerAddon: 1,
     extraWalikPerAddon: 1,
+    trackStock: false,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 3,
   },
   {
     id: 'menu_tahu_mie_kocek',
     name: 'Tahu Mie Kocek',
+    category: 'Makanan',
     basePrice: 12000,
     imageUrl: '/src/assets/images/menu_tahu_kocek_1794996348676.jpg',
     variants: [{ id: 'var_normal', name: 'Normal', priceDelta: 0 }],
@@ -87,11 +106,15 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 0,
     extraAciPerAddon: 2,
     extraWalikPerAddon: 0,
+    trackStock: false,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 4,
   },
   {
     id: 'menu_tahu_seuhah',
     name: 'Tahu Seuhah',
+    category: 'Makanan',
     basePrice: 12000,
     imageUrl: '/src/assets/images/menu_tahu_seuhah_1794996349128.jpg',
     variants: [],
@@ -101,11 +124,15 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 6,
     extraAciPerAddon: 0,
     extraWalikPerAddon: 0,
+    trackStock: false,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 5,
   },
   {
     id: 'menu_mango_sago',
     name: 'Mango Sago',
+    category: 'Dessert',
     basePrice: 15000,
     imageUrl: '/src/assets/images/menu_mango_sago_1794996350860.jpg',
     variants: [],
@@ -115,6 +142,9 @@ export const DEFAULT_MENU_ITEMS: DefaultMenuSeed[] = [
     tahuSeuhahPerPortion: 0,
     extraAciPerAddon: 0,
     extraWalikPerAddon: 0,
+    trackStock: true,
+    stockQty: 0,
+    stockPerPortion: 1,
     sortOrder: 6,
   },
 ];

@@ -52,6 +52,10 @@
           "type": "string",
           "maxLength": 128
         },
+        "menuCategories": {
+          "type": "array",
+          "description": "Editable menu category tabs such as Makanan and Dessert."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -161,6 +165,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "category": {
+          "type": "string",
+          "maxLength": 50
+        },
         "basePrice": {
           "type": "number"
         },
@@ -189,6 +197,15 @@
           "type": "number"
         },
         "extraWalikPerAddon": {
+          "type": "number"
+        },
+        "trackStock": {
+          "type": "boolean"
+        },
+        "stockQty": {
+          "type": "number"
+        },
+        "stockPerPortion": {
           "type": "number"
         },
         "isActive": {
@@ -274,6 +291,10 @@
         },
         "deductedSeuhah": {
           "type": "number"
+        },
+        "deductedMenuStocks": {
+          "type": "object",
+          "description": "Map of menuItemId to deducted stock units when order is processed."
         },
         "source": {
           "type": "string",
@@ -436,6 +457,9 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "areas": {
+          "type": "array"
+        },
+        "menuCategories": {
           "type": "array"
         },
         "menuItems": {

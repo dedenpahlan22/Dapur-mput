@@ -8,6 +8,7 @@ import {
 import { useStore } from '../context/StoreContext';
 import { buildMenuPrepSummary } from '../utils/exportSpreadsheet';
 import { formatRp } from '../utils/format';
+import { calculateTahuAndPongSummary } from '../utils/tahuStock';
 import { DashboardCharts } from './DashboardCharts';
 import { SheetSelectDropdown } from './SheetSelectDropdown';
 
@@ -22,6 +23,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const {
     sheets,
+    menuItems,
     orders,
     expenses,
     operationalExpenses,
@@ -76,6 +78,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const menuPrepSummary = useMemo(
     () => buildMenuPrepSummary(scopedOrders),
     [scopedOrders]
+  );
+
+  const perMenuStatusSummary = useMemo(
+    () =>
+      calculateTahuAndPongSummary(scopedOrders, menuItems, {
+        aci: 0,
+        walik: 0,
+        seuhah: 0,
+      }),
+    [scopedOrders, menuItems]
   );
 
   return (
@@ -234,6 +246,77 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         scopedExpenses={scopedExpenses}
         scopedOperationalExpenses={scopedOpExpenses}
       />
+
+      {/* Total Setiap Menu Tercatat (Belum Proses vs Sudah Proses) — Moved from Stok */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <div className="border-b border-slate-100 px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Total Setiap Menu Tercatat
+            </h2>
+            <p className="text-xs text-slate-500">
+              Rincian porsi belum diproses dan sudah diproses
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+            <span className="text-amber-700">
+              Belum Proses: {perMenuStatusSummary.unprocessedPortionCount} porsi
+            </span>
+            <span className="text-emerald-700">
+              Sudah Proses: {perMenuStatusSummary.processedPortionCount} porsi
+            </span>
+            <span className="text-slate-900">
+              Total: {perMenuStatusSummary.totalPortionCount} porsi
+            </span>
+          </div>
+        </div>
+
+        {perMenuStatusSummary.perMenu.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500">
+            Belum ada pesanan menu tercatat pada cakupan ini.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase">
+                <tr>
+                  <th className="px-5 py-2.5">Menu</th>
+                  <th className="px-3 py-2.5 text-center">Belum Proses</th>
+                  <th className="px-3 py-2.5 text-center">Sudah Proses</th>
+                  <th className="px-5 py-2.5 text-center">Total Porsi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {perMenuStatusSummary.perMenu.map((row) => (
+                  <tr key={row.menuName} className="hover:bg-slate-50/70">
+                    <td className="px-5 py-2.5 font-bold text-slate-900">
+                      {row.menuName}
+                      {(row.unprocessedPorsiPlusCount > 0 ||
+                        row.processedPorsiPlusCount > 0) && (
+                        <span className="block text-[11px] font-normal text-slate-500">
+                          Termasuk Porsi +:{' '}
+                          {row.unprocessedPorsiPlusCount +
+                            row.processedPorsiPlusCount}{' '}
+                          porsi
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-center font-mono font-bold text-amber-700 tabular-nums">
+                      {row.unprocessedPortions}
+                    </td>
+                    <td className="px-3 py-2.5 text-center font-mono font-bold text-emerald-700 tabular-nums">
+                      {row.processedPortions}
+                    </td>
+                    <td className="px-5 py-2.5 text-center font-mono font-extrabold text-slate-900 tabular-nums">
+                      {row.totalPortions}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Rekap Porsi Menu Terjual */}
       <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">

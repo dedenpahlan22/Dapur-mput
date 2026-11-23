@@ -36,6 +36,7 @@ export const OrdersView: React.FC = () => {
     store,
     sheets,
     areas,
+    menuItems,
     orders,
     expenses,
     operationalExpenses,
@@ -957,12 +958,23 @@ export const OrdersView: React.FC = () => {
                   setExportFeedback(null);
                   setExportingType('xlsx');
                   try {
+                    const exportSheetsList =
+                      sheetScope === 'all'
+                        ? [...sheets].sort(
+                            (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+                          )
+                        : undefined;
                     const res = await exportSheetToExcel(
                       exportTargetSheet,
                       filteredOrders,
                       sheetExpenses,
                       store?.storeName || 'MputPos',
-                      sheetOpExpenses
+                      sheetOpExpenses,
+                      {
+                        menuItems,
+                        areas,
+                        sheets: exportSheetsList,
+                      }
                     );
                     setExportFeedback({
                       type: 'ok',
@@ -992,7 +1004,9 @@ export const OrdersView: React.FC = () => {
                       : 'Download Excel (.xlsx)'}
                   </p>
                   <p className="text-xs text-emerald-700">
-                    3 tab lengkap: Pesanan, Rekap Menu, & Modal/Omset
+                    {sheetScope === 'all'
+                      ? `Tab terpisah per sheet (${sheets.length} sheet) + Rekap Menu & Modal/Omset`
+                      : 'Format tabel per Area (Google Sheets) + Rekap Menu & Modal/Omset'}
                   </p>
                 </div>
                 <Download className="h-5 w-5 text-emerald-700 shrink-0" />
@@ -1005,10 +1019,21 @@ export const OrdersView: React.FC = () => {
                   setExportFeedback(null);
                   setExportingType('csv');
                   try {
+                    const exportSheetsList =
+                      sheetScope === 'all'
+                        ? [...sheets].sort(
+                            (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+                          )
+                        : undefined;
                     const res = await exportSheetToCSV(
                       exportTargetSheet,
                       filteredOrders,
-                      store?.storeName || 'MputPos'
+                      store?.storeName || 'MputPos',
+                      {
+                        menuItems,
+                        areas,
+                        sheets: exportSheetsList,
+                      }
                     );
                     setExportFeedback({
                       type: 'ok',
@@ -1038,7 +1063,7 @@ export const OrdersView: React.FC = () => {
                       : 'Download CSV (Google Sheets)'}
                   </p>
                   <p className="text-xs text-slate-500">
-                    Langsung impor ke Google Sheets atau Excel
+                    Format kolom menu & rekap per Area siap impor Google Sheets
                   </p>
                 </div>
                 <FileSpreadsheet className="h-5 w-5 text-slate-600 shrink-0" />

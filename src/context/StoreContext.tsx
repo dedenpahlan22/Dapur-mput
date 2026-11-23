@@ -25,6 +25,7 @@ import {
   DEFAULT_AREAS,
   DEFAULT_INGREDIENT_TEMPLATES,
   DEFAULT_LOGO_URL,
+  DEFAULT_MENU_CATEGORIES,
   DEFAULT_MENU_ITEMS,
   DEFAULT_SHEETS,
 } from '../data/defaults';
@@ -64,7 +65,14 @@ import {
   sanitizeNonNegNumber,
   sanitizeStr,
 } from '../utils/format';
-import { computeOrderTahuUsage, type TahuUsage } from '../utils/tahuStock';
+import {
+  computeOrderMenuStockUsage,
+  computeOrderTahuUsage,
+  getStoreMenuCategories,
+  isMenuStockTracked,
+  resolveMenuCategory,
+  type TahuUsage,
+} from '../utils/tahuStock';
 
 interface OrderInput {
   sheetId: string;
@@ -79,6 +87,7 @@ interface OrderInput {
 
 interface MenuItemInput {
   name: string;
+  category?: string;
   basePrice: number;
   imageUrl: string;
   variants: MenuVariant[];
@@ -88,6 +97,9 @@ interface MenuItemInput {
   tahuSeuhahPerPortion?: number;
   extraAciPerAddon?: number;
   extraWalikPerAddon?: number;
+  trackStock?: boolean;
+  stockQty?: number;
+  stockPerPortion?: number;
   isActive: boolean;
 }
 
@@ -122,6 +134,7 @@ interface StoreContextValue {
   store: UserStore | null;
   sheets: Sheet[];
   areas: Area[];
+  menuCategories: string[];
   menuItems: MenuItem[];
   orders: Order[];
   expenses: Expense[];
@@ -143,6 +156,15 @@ interface StoreContextValue {
   logout: () => Promise<void>;
   updateStoreBranding: (storeName: string, logoUrl: string) => Promise<void>;
   updateTahuStock: (stock: TahuUsage) => Promise<void>;
+  batchUpdateMenuStocks: (
+    updates: { menuItemId: string; stockQty: number }[]
+  ) => Promise<void>;
+  updateMenuCategories: (categories: string[]) => Promise<void>;
+  renameMenuCategory: (oldName: string, newName: string) => Promise<void>;
+  deleteMenuCategory: (
+    categoryName: string,
+    fallbackCategory?: string
+  ) => Promise<void>;
   updatePublicOrderSettings: (input: PublicOrderSettingsInput) => Promise<void>;
   syncPublicStorefront: (
     overrideOpen?: boolean,
@@ -273,6 +295,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           stockAci: 0,
           stockWalik: 0,
           stockSeuhah: 0,
+          menuCategories: DEFAULT_MENU_CATEGORIES,
           publicOrderEnabled: false,
           publicOrderSheetId: DEFAULT_SHEETS[0].id,
           createdAt: serverTimestamp(),
@@ -306,6 +329,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           batch.set(doc(db, 'users', uid, 'menuItems', m.id), {
             ownerId: uid,
             name: m.name,
+            category: m.category,
             basePrice: m.basePrice,
             imageUrl: m.imageUrl,
             variants: m.variants,
@@ -315,6 +339,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             tahuSeuhahPerPortion: m.tahuSeuhahPerPortion,
             extraAciPerAddon: m.extraAciPerAddon,
             extraWalikPerAddon: m.extraWalikPerAddon,
+            trackStock: m.trackStock,
+            stockQty: m.stockQty,
+            stockPerPortion: m.stockPerPortion,
             isActive: true,
             sortOrder: m.sortOrder,
             createdAt: serverTimestamp(),
@@ -602,6 +629,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         ? preferredSheetId
         : sheets[0].id;
 
+      const resolvedCategories = getStoreMenuCategories(
+        store.menuCategories,
+        menuItems
+      );
+
       const payloadWithoutTimestamp = {
         storeId: uid,
         storeName:
@@ -619,9 +651,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           id: a.id,
           name: sanitizeStr(a.name, BLUEPRINT_LIMITS.AREA_NAME_MAX),
         })),
+        menuCategories: resolvedCategories.slice(
+          0,
+          BLUEPRINT_LIMITS.MENU_CATEGORIES_MAX
+        ),
         menuItems: menuItems.slice(0, 100).map((m) => ({
           id: m.id,
           name: sanitizeStr(m.name, BLUEPRINT_LIMITS.MENU_NAME_MAX),
+          category: sanitizeStr(
+            resolveMenuCategory(m, resolvedCategories),
+            BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+          ),
           basePrice: sanitizeNonNegNumber(m.basePrice),
           imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
           variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
@@ -676,6 +716,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       store?.logoUrl,
       store?.publicOrderEnabled,
       store?.publicOrderSheetId,
+      store?.menuCategories,
       sheets,
       areas,
       menuItems,
@@ -698,6 +739,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     store?.storeName,
     store?.logoUrl,
     store?.publicOrderSheetId,
+    store?.menuCategories,
     areas,
     menuItems,
     sheets,
@@ -885,6 +927,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     [user]
   );
 
+  const menuCategories = useMemo(
+    () => getStoreMenuCategories(store?.menuCategories, menuItems),
+    [store?.menuCategories, menuItems]
+  );
+
   const updateTahuStock = useCallback(
     async (stock: TahuUsage) => {
       if (!user) return;
@@ -901,6 +948,152 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     },
     [user]
+  );
+
+  const batchUpdateMenuStocks = useCallback(
+    async (updates: { menuItemId: string; stockQty: number }[]) => {
+      if (!user || updates.length === 0) return;
+      const path = `users/${user.uid}/menuItems`;
+      const batch = writeBatch(db);
+      let count = 0;
+
+      for (const upd of updates) {
+        const existing = menuItems.find((m) => m.id === upd.menuItemId);
+        if (!existing) continue;
+        const cleanQty = Math.min(1000000, sanitizeNonNegNumber(upd.stockQty));
+        if (Math.round(Number(existing.stockQty ?? 0)) === cleanQty) continue;
+        batch.update(doc(db, 'users', user.uid, 'menuItems', upd.menuItemId), {
+          stockQty: cleanQty,
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      }
+
+      if (count === 0) return;
+
+      try {
+        await batch.commit();
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, menuItems]
+  );
+
+  const updateMenuCategories = useCallback(
+    async (categories: string[]) => {
+      if (!user) return;
+      const clean = categories
+        .map((c) => sanitizeStr(c, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX))
+        .filter(Boolean);
+      const unique: string[] = [];
+      const seen = new Set<string>();
+      for (const c of clean) {
+        const k = c.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          unique.push(c);
+        }
+      }
+      const finalCategories =
+        unique.length > 0
+          ? unique.slice(0, BLUEPRINT_LIMITS.MENU_CATEGORIES_MAX)
+          : [...DEFAULT_MENU_CATEGORIES];
+
+      const path = `users/${user.uid}`;
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          menuCategories: finalCategories,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user]
+  );
+
+  const renameMenuCategory = useCallback(
+    async (oldName: string, newName: string) => {
+      if (!user) return;
+      const cleanOld = oldName.trim();
+      const cleanNew = sanitizeStr(newName, BLUEPRINT_LIMITS.CATEGORY_NAME_MAX);
+      if (!cleanOld || !cleanNew || cleanOld === cleanNew) return;
+
+      const updatedList = menuCategories.map((c) =>
+        c.toLowerCase() === cleanOld.toLowerCase() ? cleanNew : c
+      );
+      const deduped: string[] = [];
+      const seen = new Set<string>();
+      for (const c of updatedList) {
+        const k = c.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          deduped.push(c);
+        }
+      }
+
+      const path = `users/${user.uid}`;
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', user.uid), {
+          menuCategories: deduped,
+          updatedAt: serverTimestamp(),
+        });
+        for (const m of menuItems) {
+          const resolved = resolveMenuCategory(m, menuCategories);
+          if (resolved.toLowerCase() === cleanOld.toLowerCase()) {
+            batch.update(doc(db, 'users', user.uid, 'menuItems', m.id), {
+              category: cleanNew,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, menuCategories, menuItems]
+  );
+
+  const deleteMenuCategory = useCallback(
+    async (categoryName: string, fallbackCategory?: string) => {
+      if (!user) return;
+      const target = categoryName.trim();
+      const remaining = menuCategories.filter(
+        (c) => c.toLowerCase() !== target.toLowerCase()
+      );
+      if (remaining.length === 0) return;
+
+      const fallback =
+        (fallbackCategory &&
+        remaining.some((c) => c.toLowerCase() === fallbackCategory.toLowerCase())
+          ? fallbackCategory
+          : remaining[0]) || 'Makanan';
+
+      const path = `users/${user.uid}`;
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', user.uid), {
+          menuCategories: remaining,
+          updatedAt: serverTimestamp(),
+        });
+        for (const m of menuItems) {
+          const resolved = resolveMenuCategory(m, menuCategories);
+          if (resolved.toLowerCase() === target.toLowerCase()) {
+            batch.update(doc(db, 'users', user.uid, 'menuItems', m.id), {
+              category: fallback,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user, menuCategories, menuItems]
   );
 
   const updatePublicOrderSettings = useCallback(
@@ -1084,12 +1277,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       const path = `users/${user.uid}/menuItems/${id}`;
       const nextSort =
         menuItems.reduce((max, m) => Math.max(max, m.sortOrder), 0) + 1;
+      const category =
+        sanitizeStr(
+          input.category || resolveMenuCategory({ name: input.name }, menuCategories),
+          BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+        ) || 'Makanan';
+      const trackStock =
+        typeof input.trackStock === 'boolean'
+          ? input.trackStock
+          : category.toLowerCase() === 'dessert';
       try {
         await setDoc(doc(db, 'users', user.uid, 'menuItems', id), {
           ownerId: user.uid,
           name:
             sanitizeStr(input.name, BLUEPRINT_LIMITS.MENU_NAME_MAX) ||
             'Menu Baru',
+          category,
           basePrice: sanitizeNonNegNumber(input.basePrice),
           imageUrl: (input.imageUrl || '').slice(
             0,
@@ -1116,6 +1319,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           extraWalikPerAddon: Math.min(
             1000,
             sanitizeNonNegNumber(input.extraWalikPerAddon ?? 0)
+          ),
+          trackStock,
+          stockQty: Math.min(
+            1000000,
+            sanitizeNonNegNumber(input.stockQty ?? 0)
+          ),
+          stockPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(input.stockPerPortion ?? 1)
           ),
           isActive: Boolean(input.isActive),
           sortOrder: nextSort,
@@ -1126,17 +1338,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         reportFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [user, menuItems]
+    [user, menuItems, menuCategories]
   );
 
   const updateMenuItem = useCallback(
     async (menuItemId: string, input: MenuItemInput) => {
       if (!user) return;
       const path = `users/${user.uid}/menuItems/${menuItemId}`;
+      const existing = menuItems.find((m) => m.id === menuItemId);
+      const category =
+        sanitizeStr(
+          input.category ||
+            existing?.category ||
+            resolveMenuCategory({ name: input.name }, menuCategories),
+          BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+        ) || 'Makanan';
+      const trackStock =
+        typeof input.trackStock === 'boolean'
+          ? input.trackStock
+          : existing
+            ? isMenuStockTracked(existing)
+            : category.toLowerCase() === 'dessert';
       try {
         await updateDoc(doc(db, 'users', user.uid, 'menuItems', menuItemId), {
           name:
             sanitizeStr(input.name, BLUEPRINT_LIMITS.MENU_NAME_MAX) || 'Menu',
+          category,
           basePrice: sanitizeNonNegNumber(input.basePrice),
           imageUrl: (input.imageUrl || '').slice(
             0,
@@ -1164,6 +1391,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             1000,
             sanitizeNonNegNumber(input.extraWalikPerAddon ?? 0)
           ),
+          trackStock,
+          stockQty: Math.min(
+            1000000,
+            sanitizeNonNegNumber(input.stockQty ?? existing?.stockQty ?? 0)
+          ),
+          stockPerPortion: Math.min(
+            1000,
+            sanitizeNonNegNumber(
+              input.stockPerPortion ?? existing?.stockPerPortion ?? 1
+            )
+          ),
           isActive: Boolean(input.isActive),
           updatedAt: serverTimestamp(),
         });
@@ -1171,7 +1409,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         reportFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [user]
+    [user, menuItems, menuCategories]
   );
 
   const deleteMenuItem = useCallback(
@@ -1210,6 +1448,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         batch.set(doc(db, 'users', user.uid, 'menuItems', docId), {
           ownerId: user.uid,
           name: m.name,
+          category: m.category,
           basePrice: m.basePrice,
           imageUrl: m.imageUrl,
           variants: m.variants,
@@ -1219,6 +1458,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           tahuSeuhahPerPortion: m.tahuSeuhahPerPortion,
           extraAciPerAddon: m.extraAciPerAddon,
           extraWalikPerAddon: m.extraWalikPerAddon,
+          trackStock: m.trackStock,
+          stockQty: m.stockQty,
+          stockPerPortion: m.stockPerPortion,
           isActive: true,
           sortOrder: nextSort++,
           createdAt: serverTimestamp(),
@@ -1362,11 +1604,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         const deductedWalik = Math.min(curStockWalik, usage.walik);
         const deductedSeuhah = Math.min(curStockSeuhah, usage.seuhah);
 
+        const menuUsage = computeOrderMenuStockUsage(targetOrder, menuItems);
+        const deductedMenuStocks: Record<string, number> = {};
+
+        for (const [menuId, needed] of Object.entries(menuUsage)) {
+          const targetMenu = menuItems.find((m) => m.id === menuId);
+          if (!targetMenu || needed <= 0) continue;
+          const curQty = sanitizeNonNegNumber(targetMenu.stockQty ?? 0);
+          const deductedQty = Math.min(curQty, needed);
+          if (deductedQty > 0) {
+            deductedMenuStocks[menuId] = deductedQty;
+            batch.update(doc(db, 'users', user.uid, 'menuItems', menuId), {
+              stockQty: Math.max(0, curQty - deductedQty),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
         batch.update(orderRef, {
           isProcessed: true,
           deductedAci,
           deductedWalik,
           deductedSeuhah,
+          deductedMenuStocks,
           updatedAt: serverTimestamp(),
         });
 
@@ -1381,11 +1641,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         const restoreWalik = sanitizeNonNegNumber(targetOrder.deductedWalik ?? 0);
         const restoreSeuhah = sanitizeNonNegNumber(targetOrder.deductedSeuhah ?? 0);
 
+        const prevDeductedMenus = targetOrder.deductedMenuStocks || {};
+        for (const [menuId, restoreQty] of Object.entries(prevDeductedMenus)) {
+          const targetMenu = menuItems.find((m) => m.id === menuId);
+          const safeRestore = sanitizeNonNegNumber(restoreQty ?? 0);
+          if (!targetMenu || safeRestore <= 0) continue;
+          const curQty = sanitizeNonNegNumber(targetMenu.stockQty ?? 0);
+          batch.update(doc(db, 'users', user.uid, 'menuItems', menuId), {
+            stockQty: Math.min(1000000, curQty + safeRestore),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         batch.update(orderRef, {
           isProcessed: false,
           deductedAci: 0,
           deductedWalik: 0,
           deductedSeuhah: 0,
+          deductedMenuStocks: {},
           updatedAt: serverTimestamp(),
         });
 
@@ -1649,6 +1922,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       store,
       sheets,
       areas,
+      menuCategories,
       menuItems,
       orders,
       expenses,
@@ -1666,6 +1940,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       logout,
       updateStoreBranding,
       updateTahuStock,
+      batchUpdateMenuStocks,
+      updateMenuCategories,
+      renameMenuCategory,
+      deleteMenuCategory,
       updatePublicOrderSettings,
       syncPublicStorefront,
       createSheet,
@@ -1700,6 +1978,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       store,
       sheets,
       areas,
+      menuCategories,
       menuItems,
       orders,
       expenses,
@@ -1716,6 +1995,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       logout,
       updateStoreBranding,
       updateTahuStock,
+      batchUpdateMenuStocks,
+      updateMenuCategories,
+      renameMenuCategory,
+      deleteMenuCategory,
       updatePublicOrderSettings,
       syncPublicStorefront,
       createSheet,

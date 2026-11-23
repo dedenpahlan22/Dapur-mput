@@ -1,7 +1,72 @@
+import { DEFAULT_MENU_CATEGORIES } from '../data/defaults';
 import type { MenuItem, Order, OrderItem } from '../types/mputpos';
 
 export const TAHU_PONG_PRICE_PER_PACK = 5000;
 export const TAHU_PONG_PCS_PER_PACK = 12;
+
+export function isDessertNameHeuristic(name: string): boolean {
+  return /\b(sago|mango|puding|pudding|dessert|es|minum|cendol|boba|klepon|salad|jelly|cake|kue)\b/i.test(
+    name || ''
+  );
+}
+
+export function resolveMenuCategory(
+  menu: { name?: string; category?: string },
+  categories: string[] = DEFAULT_MENU_CATEGORIES
+): string {
+  const explicit = (menu.category || '').trim();
+  if (explicit) return explicit;
+  if (isDessertNameHeuristic(menu.name || '')) {
+    const matched = categories.find((c) => c.toLowerCase() === 'dessert');
+    return matched || 'Dessert';
+  }
+  return categories[0] || 'Makanan';
+}
+
+export function getStoreMenuCategories(
+  storeCategories?: string[],
+  items: { name?: string; category?: string }[] = []
+): string[] {
+  const base =
+    storeCategories && storeCategories.length > 0
+      ? storeCategories
+      : DEFAULT_MENU_CATEGORIES;
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const cat of base) {
+    const trimmed = (cat || '').trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  }
+
+  for (const item of items) {
+    const resolved = resolveMenuCategory(item, result);
+    const key = resolved.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(resolved);
+    }
+  }
+
+  return result.length > 0 ? result : [...DEFAULT_MENU_CATEGORIES];
+}
+
+export function isMenuStockTracked(menu: Partial<MenuItem>): boolean {
+  if (typeof menu.trackStock === 'boolean') return menu.trackStock;
+  return resolveMenuCategory(menu) === 'Dessert';
+}
+
+export function getMenuStockPerPortion(menu: Partial<MenuItem>): number {
+  if (typeof menu.stockPerPortion === 'number' && menu.stockPerPortion >= 0) {
+    return menu.stockPerPortion;
+  }
+  return 1;
+}
 
 export interface TahuUsage {
   aci: number;
@@ -352,4 +417,86 @@ export function calculateTahuAndPongSummary(
     exactProportionalCost,
     perMenu,
   };
+}
+
+export function computeOrderMenuStockUsage(
+  order: Order,
+  menuItems: MenuItem[] = []
+): Record<string, number> {
+  const menuMap = new Map(menuItems.map((m) => [m.id, m]));
+  const usageByMenu: Record<string, number> = {};
+
+  for (const item of order.items) {
+    const menu = menuMap.get(item.menuItemId);
+    if (!menu || !isMenuStockTracked(menu)) continue;
+    const perPortion = getMenuStockPerPortion(menu);
+    if (perPortion <= 0) continue;
+    const qty = Math.max(0, Number(item.qty || 0));
+    if (qty <= 0) continue;
+    usageByMenu[menu.id] = (usageByMenu[menu.id] || 0) + perPortion * qty;
+  }
+
+  return usageByMenu;
+}
+
+export interface TrackedMenuStockRow {
+  menuItem: MenuItem;
+  category: string;
+  currentStock: number;
+  stockPerPortion: number;
+  unprocessedPortions: number;
+  processedPortions: number;
+  neededUnprocessed: number;
+  deficit: number;
+}
+
+export function calculateTrackedMenuStockSummary(
+  orders: Order[],
+  menuItems: MenuItem[],
+  categories: string[] = DEFAULT_MENU_CATEGORIES
+): TrackedMenuStockRow[] {
+  const trackedMenus = menuItems.filter((m) => isMenuStockTracked(m));
+  if (trackedMenus.length === 0) return [];
+
+  const unprocessedByMenu = new Map<string, number>();
+  const processedByMenu = new Map<string, number>();
+
+  for (const order of orders) {
+    const isProc = Boolean(order.isProcessed);
+    for (const item of order.items) {
+      const qty = Math.max(0, Number(item.qty || 0));
+      if (qty <= 0) continue;
+      if (isProc) {
+        processedByMenu.set(
+          item.menuItemId,
+          (processedByMenu.get(item.menuItemId) || 0) + qty
+        );
+      } else {
+        unprocessedByMenu.set(
+          item.menuItemId,
+          (unprocessedByMenu.get(item.menuItemId) || 0) + qty
+        );
+      }
+    }
+  }
+
+  return trackedMenus.map((menuItem) => {
+    const stockPerPortion = getMenuStockPerPortion(menuItem);
+    const currentStock = Math.max(0, Math.round(Number(menuItem.stockQty ?? 0)));
+    const unprocessedPortions = unprocessedByMenu.get(menuItem.id) || 0;
+    const processedPortions = processedByMenu.get(menuItem.id) || 0;
+    const neededUnprocessed = unprocessedPortions * stockPerPortion;
+    const deficit = Math.max(0, neededUnprocessed - currentStock);
+
+    return {
+      menuItem,
+      category: resolveMenuCategory(menuItem, categories),
+      currentStock,
+      stockPerPortion,
+      unprocessedPortions,
+      processedPortions,
+      neededUnprocessed,
+      deficit,
+    };
+  });
 }

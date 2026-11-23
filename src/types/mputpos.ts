@@ -21,6 +21,8 @@ export const BLUEPRINT_LIMITS = {
   NOTES_MAX: 500,
   EXPENSE_NAME_MAX: 80,
   UNIT_NOTE_MAX: 40,
+  CATEGORY_NAME_MAX: 50,
+  MENU_CATEGORIES_MAX: 30,
 } as const;
 
 export interface MenuVariant {
@@ -49,6 +51,7 @@ export interface UserStore {
   publicOrderEnabled?: boolean;
   publicOrderSheetId?: string;
   publicOrderAreaId?: string;
+  menuCategories?: string[];
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -76,6 +79,7 @@ export interface MenuItem {
   id: string;
   ownerId: string;
   name: string;
+  category?: string;
   basePrice: number;
   imageUrl: string;
   variants: MenuVariant[];
@@ -85,6 +89,9 @@ export interface MenuItem {
   tahuSeuhahPerPortion?: number;
   extraAciPerAddon?: number;
   extraWalikPerAddon?: number;
+  trackStock?: boolean;
+  stockQty?: number;
+  stockPerPortion?: number;
   isActive: boolean;
   sortOrder: number;
   createdAt?: Timestamp;
@@ -117,6 +124,7 @@ export interface Order {
   deductedAci?: number;
   deductedWalik?: number;
   deductedSeuhah?: number;
+  deductedMenuStocks?: Record<string, number>;
   source?: 'manual' | 'customer';
   totalAmount: number;
   createdAt?: Timestamp;
@@ -130,9 +138,11 @@ export interface PublicStorefront {
   isOpen: boolean;
   targetSheetId: string;
   areas: { id: string; name: string }[];
+  menuCategories?: string[];
   menuItems: {
     id: string;
     name: string;
+    category?: string;
     basePrice: number;
     imageUrl: string;
     variants: MenuVariant[];

@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   Camera,
+  Check,
   Edit3,
   Eye,
   EyeOff,
+  FolderCog,
+  Package,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -18,22 +22,39 @@ import {
   formatRp,
   sanitizeNonNegNumber,
 } from '../utils/format';
-import { resolveMenuTahuRecipe } from '../utils/tahuStock';
+import {
+  getMenuStockPerPortion,
+  isMenuStockTracked,
+  resolveMenuCategory,
+  resolveMenuTahuRecipe,
+} from '../utils/tahuStock';
 import { FoodImage } from './FoodImage';
 
 export const MenuView: React.FC = () => {
   const {
+    menuCategories,
     menuItems,
+    updateMenuCategories,
+    renameMenuCategory,
+    deleteMenuCategory,
     createMenuItem,
     updateMenuItem,
     deleteMenuItem,
     seedMissingTahuMenus,
   } = useStore();
 
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCatOld, setEditingCatOld] = useState<string | null>(null);
+  const [editingCatValue, setEditingCatValue] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
 
   const [name, setName] = useState('');
+  const [category, setCategory] = useState('Makanan');
   const [basePrice, setBasePrice] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [variants, setVariants] = useState<MenuVariant[]>([]);
@@ -43,6 +64,9 @@ export const MenuView: React.FC = () => {
   const [tahuSeuhahPerPortion, setTahuSeuhahPerPortion] = useState('0');
   const [extraAciPerAddon, setExtraAciPerAddon] = useState('0');
   const [extraWalikPerAddon, setExtraWalikPerAddon] = useState('0');
+  const [trackStock, setTrackStock] = useState(false);
+  const [stockQty, setStockQty] = useState('0');
+  const [stockPerPortion, setStockPerPortion] = useState('1');
   const [isActive, setIsActive] = useState(true);
 
   const [uploadingImg, setUploadingImg] = useState(false);
@@ -60,9 +84,33 @@ export const MenuView: React.FC = () => {
     );
   }, [menuItems]);
 
+  const groupedMenus = useMemo(() => {
+    const map = new Map<string, MenuItem[]>();
+    for (const cat of menuCategories) {
+      map.set(cat, []);
+    }
+    for (const item of menuItems) {
+      const cat = resolveMenuCategory(item, menuCategories);
+      const list = map.get(cat) || [];
+      list.push(item);
+      map.set(cat, list);
+    }
+    return Array.from(map.entries()).filter(
+      ([cat, items]) =>
+        items.length > 0 &&
+        (selectedCategory === 'ALL' || selectedCategory === cat)
+    );
+  }, [menuItems, menuCategories, selectedCategory]);
+
   const openCreateMenu = () => {
+    const defaultCat =
+      selectedCategory !== 'ALL'
+        ? selectedCategory
+        : menuCategories[0] || 'Makanan';
+    const isDessertDefault = defaultCat.toLowerCase() === 'dessert';
     setEditingItem(null);
     setName('');
+    setCategory(defaultCat);
     setBasePrice('10000');
     setImageUrl('');
     setVariants([]);
@@ -72,6 +120,9 @@ export const MenuView: React.FC = () => {
     setTahuSeuhahPerPortion('0');
     setExtraAciPerAddon('0');
     setExtraWalikPerAddon('0');
+    setTrackStock(isDessertDefault);
+    setStockQty('0');
+    setStockPerPortion('1');
     setIsActive(true);
     setErrorMsg('');
     setModalOpen(true);
@@ -79,8 +130,10 @@ export const MenuView: React.FC = () => {
 
   const openEditMenu = (item: MenuItem) => {
     const recipe = resolveMenuTahuRecipe(item.name, item);
+    const resolvedCat = resolveMenuCategory(item, menuCategories);
     setEditingItem(item);
     setName(item.name);
+    setCategory(resolvedCat);
     setBasePrice(String(item.basePrice));
     setImageUrl(item.imageUrl || '');
     setVariants((item.variants || []).map((v) => ({ ...v })));
@@ -90,6 +143,9 @@ export const MenuView: React.FC = () => {
     setTahuSeuhahPerPortion(String(recipe.seuhahPerPortion));
     setExtraAciPerAddon(String(recipe.extraAciPerAddon));
     setExtraWalikPerAddon(String(recipe.extraWalikPerAddon));
+    setTrackStock(isMenuStockTracked(item));
+    setStockQty(String(sanitizeNonNegNumber(item.stockQty ?? 0)));
+    setStockPerPortion(String(getMenuStockPerPortion(item)));
     setIsActive(item.isActive);
     setErrorMsg('');
     setModalOpen(true);
@@ -124,6 +180,7 @@ export const MenuView: React.FC = () => {
       const compressed = await compressImageFromFile(file, 420, 180000);
       await updateMenuItem(item.id, {
         name: item.name,
+        category: resolveMenuCategory(item, menuCategories),
         basePrice: item.basePrice,
         imageUrl: compressed,
         variants: item.variants,
@@ -133,6 +190,9 @@ export const MenuView: React.FC = () => {
         tahuSeuhahPerPortion: recipe.seuhahPerPortion,
         extraAciPerAddon: recipe.extraAciPerAddon,
         extraWalikPerAddon: recipe.extraWalikPerAddon,
+        trackStock: isMenuStockTracked(item),
+        stockQty: sanitizeNonNegNumber(item.stockQty ?? 0),
+        stockPerPortion: getMenuStockPerPortion(item),
         isActive: item.isActive,
       });
     } finally {
@@ -144,6 +204,7 @@ export const MenuView: React.FC = () => {
     const recipe = resolveMenuTahuRecipe(item.name, item);
     await updateMenuItem(item.id, {
       name: item.name,
+      category: resolveMenuCategory(item, menuCategories),
       basePrice: item.basePrice,
       imageUrl: item.imageUrl,
       variants: item.variants,
@@ -153,6 +214,9 @@ export const MenuView: React.FC = () => {
       tahuSeuhahPerPortion: recipe.seuhahPerPortion,
       extraAciPerAddon: recipe.extraAciPerAddon,
       extraWalikPerAddon: recipe.extraWalikPerAddon,
+      trackStock: isMenuStockTracked(item),
+      stockQty: sanitizeNonNegNumber(item.stockQty ?? 0),
+      stockPerPortion: getMenuStockPerPortion(item),
       isActive: !item.isActive,
     });
   };
@@ -199,6 +263,7 @@ export const MenuView: React.FC = () => {
     try {
       const payload = {
         name: name.trim(),
+        category: category.trim() || menuCategories[0] || 'Makanan',
         basePrice: sanitizeNonNegNumber(basePrice.replace(/\D/g, '') || 0),
         imageUrl,
         variants: cleanVariants,
@@ -218,6 +283,12 @@ export const MenuView: React.FC = () => {
         extraWalikPerAddon: sanitizeNonNegNumber(
           extraWalikPerAddon.replace(/\D/g, '') || 0
         ),
+        trackStock,
+        stockQty: sanitizeNonNegNumber(stockQty.replace(/\D/g, '') || 0),
+        stockPerPortion: Math.max(
+          1,
+          sanitizeNonNegNumber(stockPerPortion.replace(/\D/g, '') || 1)
+        ),
         isActive,
       };
       if (editingItem) {
@@ -232,6 +303,56 @@ export const MenuView: React.FC = () => {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    if (
+      menuCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())
+    ) {
+      setNewCategoryName('');
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      await updateMenuCategories([...menuCategories, trimmed]);
+      setNewCategoryName('');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSaveRenameCategory = async (oldName: string) => {
+    const trimmed = editingCatValue.trim();
+    if (!trimmed || trimmed === oldName) {
+      setEditingCatOld(null);
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      await renameMenuCategory(oldName, trimmed);
+      if (selectedCategory === oldName) {
+        setSelectedCategory(trimmed);
+      }
+      setEditingCatOld(null);
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleDeleteCategory = async (catName: string) => {
+    if (menuCategories.length <= 1) return;
+    setSavingCategory(true);
+    try {
+      await deleteMenuCategory(catName);
+      if (selectedCategory === catName) {
+        setSelectedCategory('ALL');
+      }
+    } finally {
+      setSavingCategory(false);
     }
   };
 
@@ -283,180 +404,274 @@ export const MenuView: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {menuItems.map((item) => {
-          const recipe = resolveMenuTahuRecipe(item.name, item);
-          const tahuParts: string[] = [];
-          if (recipe.aciPerPortion > 0) {
-            tahuParts.push(`${recipe.aciPerPortion} Tahu Aci`);
-          }
-          if (recipe.walikPerPortion > 0) {
-            tahuParts.push(`${recipe.walikPerPortion} Tahu Walik`);
-          }
-          if (recipe.seuhahPerPortion > 0) {
-            tahuParts.push(`${recipe.seuhahPerPortion} Tahu Seuhah`);
-          }
+      {/* Category Filter Strip & Manage Categories Trigger */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory('ALL')}
+            className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+              selectedCategory === 'ALL'
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            Semua ({menuItems.length})
+          </button>
+          {menuCategories.map((cat) => {
+            const count = menuItems.filter(
+              (m) => resolveMenuCategory(m, menuCategories) === cat
+            ).length;
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                  active
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {cat} ({count})
+              </button>
+            );
+          })}
+        </div>
 
-          return (
-            <article
-              key={item.id}
-              className={`rounded-2xl border bg-white overflow-hidden transition-opacity ${
-                item.isActive
-                  ? 'border-slate-200/90'
-                  : 'border-slate-200 opacity-65'
-              }`}
-            >
-              <div className="relative aspect-[4/3] w-full bg-slate-100">
-                <FoodImage
-                  src={item.imageUrl}
-                  alt={item.name}
-                  className="h-full w-full"
-                />
-                <label
-                  className="absolute bottom-3 right-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900/80 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-slate-900 transition-colors min-h-[38px]"
-                  title="Ganti foto dari album HP"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Ganti Foto</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleQuickImageReplace(item, e)}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              <div className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="font-display text-base font-bold text-slate-900 truncate">
-                      {item.name}
-                    </h3>
-                    <p className="font-mono text-base font-extrabold text-orange-600 tabular-nums mt-0.5">
-                      {formatRp(item.basePrice)}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleToggleActive(item)}
-                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold min-h-[34px] ${
-                      item.isActive
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {item.isActive ? (
-                      <>
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>Tersedia</span>
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="h-3.5 w-3.5" />
-                        <span>Habis</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {(tahuParts.length > 0 ||
-                  item.variants.length > 0 ||
-                  item.addons.length > 0) && (
-                  <div className="space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
-                    {tahuParts.length > 0 && (
-                      <p>
-                        <span className="font-semibold text-slate-700">
-                          Takaran 1 porsi:{' '}
-                        </span>
-                        {tahuParts.join(' + ')}
-                        {(recipe.extraAciPerAddon > 0 ||
-                          recipe.extraWalikPerAddon > 0) && (
-                          <span className="text-slate-400">
-                            {' '}
-                            (Porsi +:{' '}
-                            {[
-                              recipe.extraAciPerAddon > 0
-                                ? `+${recipe.extraAciPerAddon} Aci`
-                                : '',
-                              recipe.extraWalikPerAddon > 0
-                                ? `+${recipe.extraWalikPerAddon} Walik`
-                                : '',
-                            ]
-                              .filter(Boolean)
-                              .join(', ')}
-                            )
-                          </span>
-                        )}
-                      </p>
-                    )}
-                    {item.variants.length > 0 && (
-                      <p>
-                        <span className="font-semibold text-slate-700">
-                          Pilihan:{' '}
-                        </span>
-                        {item.variants
-                          .map(
-                            (v) =>
-                              `${v.name}${v.priceDelta > 0 ? ` (+${formatRp(v.priceDelta)})` : ''}`
-                          )
-                          .join(' · ')}
-                      </p>
-                    )}
-                    {item.addons.length > 0 && (
-                      <p>
-                        <span className="font-semibold text-slate-700">
-                          Tambahan:{' '}
-                        </span>
-                        {item.addons
-                          .map(
-                            (a) =>
-                              `${a.name}${a.price > 0 ? ` (+${formatRp(a.price)})` : ''}`
-                          )
-                          .join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => openEditMenu(item)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px]"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>Edit Menu & Harga</span>
-                  </button>
-
-                  {confirmDeleteId === item.id ? (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteMenuItem(item.id);
-                        setConfirmDeleteId(null);
-                      }}
-                      className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
-                    >
-                      Yakin Hapus
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(item.id)}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      aria-label={`Hapus ${item.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </article>
-          );
-        })}
+        <button
+          type="button"
+          onClick={() => {
+            setEditingCatOld(null);
+            setCategoryModalOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0 min-h-[36px]"
+        >
+          <FolderCog className="h-3.5 w-3.5 text-orange-600" />
+          <span>Edit Kategori</span>
+        </button>
       </div>
+
+      {groupedMenus.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+          <p className="text-sm font-bold text-slate-800">
+            Belum ada menu di kategori ini
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Tekan &quot;Tambah Menu Baru&quot; untuk menambahkan menu.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {groupedMenus.map(([catName, catItems]) => (
+            <section key={catName} className="space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200/80 pb-1.5">
+                <h3 className="font-display text-sm font-extrabold uppercase tracking-wider text-slate-700">
+                  {catName}
+                </h3>
+                <span className="text-xs font-semibold text-slate-500">
+                  {catItems.length} menu
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {catItems.map((item) => {
+                  const recipe = resolveMenuTahuRecipe(item.name, item);
+                  const tahuParts: string[] = [];
+                  if (recipe.aciPerPortion > 0) {
+                    tahuParts.push(`${recipe.aciPerPortion} Tahu Aci`);
+                  }
+                  if (recipe.walikPerPortion > 0) {
+                    tahuParts.push(`${recipe.walikPerPortion} Tahu Walik`);
+                  }
+                  if (recipe.seuhahPerPortion > 0) {
+                    tahuParts.push(`${recipe.seuhahPerPortion} Tahu Seuhah`);
+                  }
+                  const tracked = isMenuStockTracked(item);
+                  const itemStock = sanitizeNonNegNumber(item.stockQty ?? 0);
+                  const itemPerPortion = getMenuStockPerPortion(item);
+
+                  return (
+                    <article
+                      key={item.id}
+                      className={`rounded-2xl border bg-white overflow-hidden transition-opacity ${
+                        item.isActive
+                          ? 'border-slate-200/90'
+                          : 'border-slate-200 opacity-65'
+                      }`}
+                    >
+                      <div className="relative aspect-[4/3] w-full bg-slate-100">
+                        <FoodImage
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="h-full w-full"
+                        />
+                        <span className="absolute top-3 left-3 rounded-lg bg-white/90 px-2.5 py-1 text-[11px] font-bold text-slate-800 backdrop-blur-xs shadow-xs">
+                          {catName}
+                        </span>
+                        <label
+                          className="absolute bottom-3 right-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900/80 px-3 py-2 text-xs font-semibold text-white backdrop-blur-xs hover:bg-slate-900 transition-colors min-h-[38px]"
+                          title="Ganti foto dari album HP"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          <span>Ganti Foto</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleQuickImageReplace(item, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3 className="font-display text-base font-bold text-slate-900 truncate">
+                              {item.name}
+                            </h3>
+                            <p className="font-mono text-base font-extrabold text-orange-600 tabular-nums mt-0.5">
+                              {formatRp(item.basePrice)}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(item)}
+                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold min-h-[34px] ${
+                              item.isActive
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {item.isActive ? (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>Tersedia</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span>Habis</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {(tracked ||
+                          tahuParts.length > 0 ||
+                          item.variants.length > 0 ||
+                          item.addons.length > 0) && (
+                          <div className="space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
+                            {tracked && (
+                              <p className="flex items-center gap-1.5 text-amber-800 font-semibold">
+                                <Package className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                <span>
+                                  Stok:{' '}
+                                  <strong className="font-mono">
+                                    {itemStock}
+                                  </strong>{' '}
+                                  (berkurang {itemPerPortion}/porsi saat proses)
+                                </span>
+                              </p>
+                            )}
+                            {tahuParts.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-slate-700">
+                                  Takaran 1 porsi:{' '}
+                                </span>
+                                {tahuParts.join(' + ')}
+                                {(recipe.extraAciPerAddon > 0 ||
+                                  recipe.extraWalikPerAddon > 0) && (
+                                  <span className="text-slate-400">
+                                    {' '}
+                                    (Porsi +:{' '}
+                                    {[
+                                      recipe.extraAciPerAddon > 0
+                                        ? `+${recipe.extraAciPerAddon} Aci`
+                                        : '',
+                                      recipe.extraWalikPerAddon > 0
+                                        ? `+${recipe.extraWalikPerAddon} Walik`
+                                        : '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(', ')}
+                                    )
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            {item.variants.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-slate-700">
+                                  Pilihan:{' '}
+                                </span>
+                                {item.variants
+                                  .map(
+                                    (v) =>
+                                      `${v.name}${v.priceDelta > 0 ? ` (+${formatRp(v.priceDelta)})` : ''}`
+                                  )
+                                  .join(' · ')}
+                              </p>
+                            )}
+                            {item.addons.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-slate-700">
+                                  Tambahan:{' '}
+                                </span>
+                                {item.addons
+                                  .map(
+                                    (a) =>
+                                      `${a.name}${a.price > 0 ? ` (+${formatRp(a.price)})` : ''}`
+                                  )
+                                  .join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => openEditMenu(item)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Edit Menu & Harga</span>
+                          </button>
+
+                          {confirmDeleteId === item.id ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteMenuItem(item.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
+                            >
+                              Yakin Hapus
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              aria-label={`Hapus ${item.name}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
 
       {/* Add / Edit Menu Modal */}
       {modalOpen && (
@@ -520,19 +735,44 @@ export const MenuView: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Nama Menu
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Contoh: Tahu Walik"
-                  maxLength={80}
-                  required
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Nama Menu
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Contoh: Mango Sago"
+                    maxLength={80}
+                    required
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Kategori Menu
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setCategory(nextCat);
+                      if (!editingItem && nextCat.toLowerCase() === 'dessert') {
+                        setTrackStock(true);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
+                  >
+                    {menuCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -549,6 +789,60 @@ export const MenuView: React.FC = () => {
                   required
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
                 />
+              </div>
+
+              {/* Hitungan Stok Menu Sendiri (Untuk Dessert & Menu Baru) */}
+              <div className="space-y-3 rounded-2xl border border-amber-200/80 bg-amber-50/50 p-3.5">
+                <label className="flex items-start justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Hitung Stok Otomatis untuk Menu Ini
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Cocok untuk Dessert (Mango Sago, Puding) & menu baru.
+                      Stok berkurang otomatis saat pesanan diklik Sudah Proses.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={trackStock}
+                    onChange={(e) => setTrackStock(e.target.checked)}
+                    className="mt-0.5 h-5 w-5 rounded border-slate-300 text-orange-600 focus:ring-orange-500 shrink-0"
+                  />
+                </label>
+
+                {trackStock && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Stok Tersedia Sekarang
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={stockQty}
+                        onChange={(e) =>
+                          setStockQty(e.target.value.replace(/\D/g, ''))
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[40px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Berkurang per 1 Porsi
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={stockPerPortion}
+                        onChange={(e) =>
+                          setStockPerPortion(e.target.value.replace(/\D/g, ''))
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[40px]"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Takaran Tahu per Porsi */}
@@ -796,6 +1090,138 @@ export const MenuView: React.FC = () => {
               >
                 {saving ? 'Menyimpan...' : 'Simpan Menu'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Category Editor Modal */}
+      {categoryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setCategoryModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-lg font-bold text-slate-900">
+                  Kelola Kategori Menu
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Tambah, ubah nama, atau hapus kategori (ikut tampil di link pelanggan).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCategory} className="flex gap-2">
+              <input
+                type="text"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="Kategori baru (mis. Minuman)"
+                maxLength={50}
+                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[42px]"
+              />
+              <button
+                type="submit"
+                disabled={savingCategory || !newCategoryName.trim()}
+                className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60 min-h-[42px]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Tambah</span>
+              </button>
+            </form>
+
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 max-h-64 overflow-y-auto">
+              {menuCategories.map((cat) => {
+                const isEditing = editingCatOld === cat;
+                const usedCount = menuItems.filter(
+                  (m) => resolveMenuCategory(m, menuCategories) === cat
+                ).length;
+
+                return (
+                  <div
+                    key={cat}
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                  >
+                    {isEditing ? (
+                      <div className="flex flex-1 items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingCatValue}
+                          onChange={(e) => setEditingCatValue(e.target.value)}
+                          maxLength={50}
+                          autoFocus
+                          className="flex-1 rounded-lg border border-orange-400 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingCategory}
+                          onClick={() => handleSaveRenameCategory(cat)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                          aria-label="Simpan nama kategori"
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCatOld(null)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600"
+                          aria-label="Batal"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {cat}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {usedCount} menu
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatOld(cat);
+                              setEditingCatValue(cat);
+                            }}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                            aria-label={`Ubah kategori ${cat}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          {menuCategories.length > 1 && (
+                            <button
+                              type="button"
+                              disabled={savingCategory}
+                              onClick={() => handleDeleteCategory(cat)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              aria-label={`Hapus kategori ${cat}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

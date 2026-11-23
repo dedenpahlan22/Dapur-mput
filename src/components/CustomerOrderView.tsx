@@ -23,6 +23,7 @@ import {
   sanitizeStr,
 } from '../utils/format';
 import { FoodImage } from './FoodImage';
+import { getStoreMenuCategories, resolveMenuCategory } from '../utils/tahuStock';
 
 interface CustomerOrderViewProps {
   storeId: string;
@@ -52,6 +53,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const [areaId, setAreaId] = useState('');
   const [notes, setNotes] = useState('');
 
+  const [selectedMenuCat, setSelectedMenuCat] = useState<string>('ALL');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submittedSummary, setSubmittedSummary] = useState<{
@@ -108,6 +110,29 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     () => (storefront?.menuItems || []).filter((m) => m.isActive),
     [storefront]
   );
+
+  const menuCategories = useMemo(
+    () => getStoreMenuCategories(storefront?.menuCategories, activeMenus),
+    [storefront?.menuCategories, activeMenus]
+  );
+
+  const groupedActiveMenus = useMemo(() => {
+    const map = new Map<string, PublicStorefront['menuItems']>();
+    for (const cat of menuCategories) {
+      map.set(cat, []);
+    }
+    for (const menu of activeMenus) {
+      const cat = resolveMenuCategory(menu, menuCategories);
+      const list = map.get(cat) || [];
+      list.push(menu);
+      map.set(cat, list);
+    }
+    return Array.from(map.entries()).filter(
+      ([cat, list]) =>
+        list.length > 0 &&
+        (selectedMenuCat === 'ALL' || selectedMenuCat === cat)
+    );
+  }, [activeMenus, menuCategories, selectedMenuCat]);
 
   const configuringMenu = useMemo(
     () => activeMenus.find((m) => m.id === configuringMenuId) || null,
@@ -633,48 +658,95 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
-            {activeMenus.map((menu) => {
-              const countInCart = items
-                .filter((i) => i.menuItemId === menu.id)
-                .reduce((s, i) => s + i.qty, 0);
-              return (
-                <button
-                  key={menu.id}
-                  type="button"
-                  onClick={() => handleTapMenu(menu)}
-                  className={`group flex items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-all active:scale-[0.98] min-h-[64px] ${
-                    countInCart > 0
-                      ? 'border-orange-400 bg-orange-50/50'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <FoodImage
-                    src={menu.imageUrl}
-                    alt={menu.name}
-                    className="h-12 w-12 shrink-0 rounded-xl border border-slate-100"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-slate-900 truncate">
-                      {menu.name}
-                    </p>
-                    <p className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
-                      {formatRp(menu.basePrice)}
-                    </p>
-                    {(menu.variants.length > 0 || menu.addons.length > 0) && (
-                      <p className="text-[11px] text-slate-400 truncate">
-                        Ada pilihan
-                      </p>
-                    )}
-                  </div>
-                  {countInCart > 0 && (
-                    <span className="flex h-6 min-w-[24px] items-center justify-center rounded-lg bg-orange-600 px-1.5 font-mono text-xs font-bold text-white tabular-nums">
-                      {countInCart}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {menuCategories.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedMenuCat('ALL')}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                  selectedMenuCat === 'ALL'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Semua
+              </button>
+              {menuCategories.map((cat) => {
+                const count = activeMenus.filter(
+                  (m) => resolveMenuCategory(m, menuCategories) === cat
+                ).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedMenuCat(cat)}
+                    className={`rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                      selectedMenuCat === cat
+                        ? 'bg-orange-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="space-y-4">
+            {groupedActiveMenus.map(([catName, catMenus]) => (
+              <div key={catName} className="space-y-2">
+                {groupedActiveMenus.length > 1 && (
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                    {catName}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+                  {catMenus.map((menu) => {
+                    const countInCart = items
+                      .filter((i) => i.menuItemId === menu.id)
+                      .reduce((s, i) => s + i.qty, 0);
+                    return (
+                      <button
+                        key={menu.id}
+                        type="button"
+                        onClick={() => handleTapMenu(menu)}
+                        className={`group flex items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-all active:scale-[0.98] min-h-[64px] ${
+                          countInCart > 0
+                            ? 'border-orange-400 bg-orange-50/50'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <FoodImage
+                          src={menu.imageUrl}
+                          alt={menu.name}
+                          className="h-12 w-12 shrink-0 rounded-xl border border-slate-100"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-slate-900 truncate">
+                            {menu.name}
+                          </p>
+                          <p className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
+                            {formatRp(menu.basePrice)}
+                          </p>
+                          {(menu.variants.length > 0 || menu.addons.length > 0) && (
+                            <p className="text-[11px] text-slate-400 truncate">
+                              Ada pilihan
+                            </p>
+                          )}
+                        </div>
+                        {countInCart > 0 && (
+                          <span className="flex h-6 min-w-[24px] items-center justify-center rounded-lg bg-orange-600 px-1.5 font-mono text-xs font-bold text-white tabular-nums">
+                            {countInCart}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
 
           {/* Inline Variant/Addon Picker */}
