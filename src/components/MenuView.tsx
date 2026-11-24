@@ -144,8 +144,6 @@ export const MenuView: React.FC = () => {
   const [tahuAciPerPortion, setTahuAciPerPortion] = useState('0');
   const [tahuWalikPerPortion, setTahuWalikPerPortion] = useState('0');
   const [tahuSeuhahPerPortion, setTahuSeuhahPerPortion] = useState('0');
-  const [extraAciPerAddon, setExtraAciPerAddon] = useState('0');
-  const [extraWalikPerAddon, setExtraWalikPerAddon] = useState('0');
   const [trackStock, setTrackStock] = useState(false);
   const [stockQty, setStockQty] = useState('0');
   const [stockPerPortion, setStockPerPortion] = useState('1');
@@ -200,8 +198,6 @@ export const MenuView: React.FC = () => {
     setTahuAciPerPortion('0');
     setTahuWalikPerPortion('0');
     setTahuSeuhahPerPortion('0');
-    setExtraAciPerAddon('0');
-    setExtraWalikPerAddon('0');
     setTrackStock(isDessertDefault);
     setStockQty('0');
     setStockPerPortion('1');
@@ -245,8 +241,6 @@ export const MenuView: React.FC = () => {
     setTahuAciPerPortion(String(recipe.aciPerPortion));
     setTahuWalikPerPortion(String(recipe.walikPerPortion));
     setTahuSeuhahPerPortion(String(recipe.seuhahPerPortion));
-    setExtraAciPerAddon(String(recipe.extraAciPerAddon));
-    setExtraWalikPerAddon(String(recipe.extraWalikPerAddon));
     setTrackStock(isMenuStockTracked(item));
     setStockQty(String(sanitizeNonNegNumber(item.stockQty ?? 0)));
     setStockPerPortion(String(getMenuStockPerPortion(item)));
@@ -373,6 +367,10 @@ export const MenuView: React.FC = () => {
         tahuSeuhah: sanitizeNonNegNumber(a.tahuSeuhah ?? 0),
       }));
 
+    const singlePorsiAddon = cleanAddons.find(
+      (a) => isPorsiPlusAddon(a.name) && !a.name.includes('++')
+    );
+
     setSaving(true);
     try {
       const payload = {
@@ -391,12 +389,12 @@ export const MenuView: React.FC = () => {
         tahuSeuhahPerPortion: sanitizeNonNegNumber(
           tahuSeuhahPerPortion.replace(/\D/g, '') || 0
         ),
-        extraAciPerAddon: sanitizeNonNegNumber(
-          extraAciPerAddon.replace(/\D/g, '') || 0
-        ),
-        extraWalikPerAddon: sanitizeNonNegNumber(
-          extraWalikPerAddon.replace(/\D/g, '') || 0
-        ),
+        extraAciPerAddon: singlePorsiAddon
+          ? sanitizeNonNegNumber(singlePorsiAddon.tahuAci ?? 0)
+          : 0,
+        extraWalikPerAddon: singlePorsiAddon
+          ? sanitizeNonNegNumber(singlePorsiAddon.tahuWalik ?? 0)
+          : 0,
         trackStock,
         stockQty: sanitizeNonNegNumber(stockQty.replace(/\D/g, '') || 0),
         stockPerPortion: Math.max(
@@ -696,24 +694,6 @@ export const MenuView: React.FC = () => {
                                   Takaran 1 porsi:{' '}
                                 </span>
                                 {tahuParts.join(' + ')}
-                                {(recipe.extraAciPerAddon > 0 ||
-                                  recipe.extraWalikPerAddon > 0) && (
-                                  <span className="text-slate-400">
-                                    {' '}
-                                    (Porsi +:{' '}
-                                    {[
-                                      recipe.extraAciPerAddon > 0
-                                        ? `+${recipe.extraAciPerAddon} Aci`
-                                        : '',
-                                      recipe.extraWalikPerAddon > 0
-                                        ? `+${recipe.extraWalikPerAddon} Walik`
-                                        : '',
-                                    ]
-                                      .filter(Boolean)
-                                      .join(', ')}
-                                    )
-                                  </span>
-                                )}
                               </p>
                             )}
                             {item.variants.length > 0 && (
@@ -1023,37 +1003,6 @@ export const MenuView: React.FC = () => {
                         setTahuSeuhahPerPortion(
                           e.target.value.replace(/\D/g, '')
                         )
-                      }
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[40px]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Tambahan Porsi + (Aci)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={extraAciPerAddon}
-                      onChange={(e) =>
-                        setExtraAciPerAddon(e.target.value.replace(/\D/g, ''))
-                      }
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[40px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Tambahan Porsi + (Walik)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={extraWalikPerAddon}
-                      onChange={(e) =>
-                        setExtraWalikPerAddon(e.target.value.replace(/\D/g, ''))
                       }
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[40px]"
                     />
