@@ -7,25 +7,31 @@ interface ShareOrderLinkModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_PUBLIC_HOST_SUGGESTION =
-  'https://ais-pre-zincjxrt3ywlhiszzi25it-562480886993.asia-southeast1.run.app';
+const GITHUB_PAGES_DEFAULT_URL = 'https://dedenpahlan22.github.io/Dapur-mput';
+const DEFAULT_PUBLIC_HOST_SUGGESTION = GITHUB_PAGES_DEFAULT_URL;
 
 function detectDefaultPublicWebUrl(savedUrl?: string): string {
-  if (savedUrl && savedUrl.trim()) {
-    const clean = savedUrl.trim().replace(/\/+$/, '');
-    if (!clean.includes('ais-dev-') && !clean.includes('localhost')) {
-      return clean;
-    }
-  }
   if (typeof window !== 'undefined') {
     const origin = window.location.origin;
-    const isLocalOrDev =
+    const isLocalOrPreview =
       origin.includes('localhost') ||
       origin.includes('127.0.0.1') ||
       origin.includes('ais-dev-') ||
+      origin.includes('run.app') ||
       origin.startsWith('capacitor://');
-    if (!isLocalOrDev && origin.startsWith('http')) {
-      return origin.replace(/\/+$/, '');
+    if (!isLocalOrPreview && origin.startsWith('http')) {
+      const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+      return `${origin.replace(/\/+$/, '')}${base}`;
+    }
+  }
+  if (savedUrl && savedUrl.trim()) {
+    const clean = savedUrl.trim().replace(/\/+$/, '');
+    if (
+      !clean.includes('ais-dev-') &&
+      !clean.includes('localhost') &&
+      !clean.includes('run.app')
+    ) {
+      return clean;
     }
   }
   return DEFAULT_PUBLIC_HOST_SUGGESTION;
@@ -108,6 +114,7 @@ export const ShareOrderLinkModal: React.FC<ShareOrderLinkModalProps> = ({
 
   const isLocalHostWarning =
     cleanBaseUrl.includes('localhost') || cleanBaseUrl.includes('127.0.0.1');
+  const isRunAppWarning = cleanBaseUrl.includes('run.app');
 
   if (!isOpen || !user) return null;
 
@@ -331,20 +338,39 @@ export const ShareOrderLinkModal: React.FC<ShareOrderLinkModalProps> = ({
 
           {/* Base Web Hosting URL */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Alamat Web Online (Domain Aplikasi)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Alamat Web Online (Domain Aplikasi)
+              </label>
+              {cleanBaseUrl !== GITHUB_PAGES_DEFAULT_URL && (
+                <button
+                  type="button"
+                  onClick={() => setWebUrlInput(GITHUB_PAGES_DEFAULT_URL)}
+                  className="text-[11px] font-bold text-orange-600 hover:text-orange-700"
+                >
+                  Pakai GitHub Pages
+                </button>
+              )}
+            </div>
             <input
               type="url"
               value={webUrlInput}
               onChange={(e) => setWebUrlInput(e.target.value)}
-              placeholder="https://nama-toko-anda.vercel.app"
+              placeholder="https://dedenpahlan22.github.io/Dapur-mput"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[42px]"
             />
+            {isRunAppWarning && (
+              <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
+                <strong>Perhatian:</strong> Link <code>run.app</code> bawaan AI
+                Studio sering diblokir cookie-nya di iPhone / Safari. Pakai{' '}
+                <strong>GitHub Pages</strong> (<code>{GITHUB_PAGES_DEFAULT_URL}</code>)
+                atau domain Vercel/Firebase agar semua HP bisa langsung buka tanpa login.
+              </div>
+            )}
             <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
-              Karena aplikasi APK Android berjalan offline di <code>localhost</code>,
-              link untuk pelanggan harus memakai alamat web publik (misal URL hasil
-              deploy Vercel / Firebase Hosting / AI Studio).
+              Pelanggan iPhone &amp; Android bisa langsung memesan dari link ini tanpa
+              login Google selama memakai alamat web publik (seperti GitHub Pages
+              atau Vercel).
             </p>
             {isLocalHostWarning && (
               <p className="mt-1 text-[11px] font-semibold text-rose-600">
@@ -409,7 +435,7 @@ export const ShareOrderLinkModal: React.FC<ShareOrderLinkModalProps> = ({
 
           <div className="pt-1 text-center">
             <a
-              href={`/?pesan=${encodeURIComponent(user.uid)}${areaQuerySuffix}`}
+              href={`${import.meta.env.BASE_URL}?pesan=${encodeURIComponent(user.uid)}${areaQuerySuffix}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-orange-600"

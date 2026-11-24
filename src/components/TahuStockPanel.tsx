@@ -4,19 +4,38 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Edit3,
   IceCream,
   PackageCheck,
   ShoppingBag,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import type { Order } from '../types/mputpos';
+import type { MenuAddon, MenuItem, Order } from '../types/mputpos';
 import { formatRp, sanitizeNonNegNumber } from '../utils/format';
 import {
   calculateTahuAndPongSummary,
   calculateTrackedMenuStockSummary,
+  getMenuStockPerPortion,
+  isMenuStockTracked,
+  isPorsiPlusAddon,
+  resolveMenuCategory,
+  resolveMenuTahuRecipe,
   TAHU_PONG_PCS_PER_PACK,
   TAHU_PONG_PRICE_PER_PACK,
 } from '../utils/tahuStock';
+
+type AddonTahuMode = 'none' | 'aci' | 'walik' | 'seuhah' | 'mix';
+
+function getAddonTahuMode(addon: MenuAddon): AddonTahuMode {
+  const aci = Math.max(0, Number(addon.tahuAci || 0));
+  const walik = Math.max(0, Number(addon.tahuWalik || 0));
+  const seuhah = Math.max(0, Number(addon.tahuSeuhah || 0));
+  if (aci > 0 && walik > 0) return 'mix';
+  if (aci > 0) return 'aci';
+  if (walik > 0) return 'walik';
+  if (seuhah > 0) return 'seuhah';
+  return 'none';
+}
 
 interface TahuStockPanelProps {
   orders: Order[];
@@ -35,6 +54,7 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
     menuItems,
     updateTahuStock,
     batchUpdateMenuStocks,
+    updateMenuItem,
   } = useStore();
 
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -47,6 +67,15 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
   const [menuStockInputs, setMenuStockInputs] = useState<Record<string, string>>({});
   const [savingMenuStock, setSavingMenuStock] = useState(false);
   const [savedMenuNotice, setSavedMenuNotice] = useState(false);
+
+  // Inline recipe / addon tahu editor per menu
+  const [editingRecipeMenuId, setEditingRecipeMenuId] = useState<string | null>(null);
+  const [recipeAci, setRecipeAci] = useState('0');
+  const [recipeWalik, setRecipeWalik] = useState('0');
+  const [recipeSeuhah, setRecipeSeuhah] = useState('0');
+  const [recipeAddons, setRecipeAddons] = useState<MenuAddon[]>([]);
+  const [savingRecipe, setSavingRecipe] = useState(false);
+  const [savedRecipeNotice, setSavedRecipeNotice] = useState('');
 
   useEffect(() => {
     setAciInput(String(store?.stockAci ?? 0));
@@ -116,6 +145,91 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
       setTimeout(() => setSavedMenuNotice(false), 2200);
     } finally {
       setSavingMenuStock(false);
+    }
+  };
+
+  const openRecipeEditor = (item: MenuItem) => {
+    const recipe = resolveMenuTahuRecipe(item.name, item);
+    setEditingRecipeMenuId(item.id);
+    setRecipeAci(String(recipe.aciPerPortion));
+    setRecipeWalik(String(recipe.walikPerPortion));
+    setRecipeSeuhah(String(recipe.seuhahPerPortion));
+    setRecipeAddons(
+      (item.addons || []).map((a) => {
+        const hasExplicit =
+          typeof a.tahuAci === 'number' ||
+          typeof a.tahuWalik === 'number' ||
+          typeof a.tahuSeuhah === 'number';
+        if (hasExplicit) {
+          return {
+            ...a,
+            tahuAci: sanitizeNonNegNumber(a.tahuAci ?? 0),
+            tahuWalik: sanitizeNonNegNumber(a.tahuWalik ?? 0),
+            tahuSeuhah: sanitizeNonNegNumber(a.tahuSeuhah ?? 0),
+          };
+        }
+        if (isPorsiPlusAddon(a.name)) {
+          const lower = a.name.toLowerCase();
+          const mult = lower.includes('++') ? 2 : 1;
+          if (lower.includes('walik')) {
+            return {
+              ...a,
+              tahuAci: 0,
+              tahuWalik: (recipe.extraWalikPerAddon || 2) * mult,
+              tahuSeuhah: 0,
+            };
+          }
+          if (lower.includes('aci') || lower.includes('kocek')) {
+            return {
+              ...a,
+              tahuAci: (recipe.extraAciPerAddon || 2) * mult,
+              tahuWalik: 0,
+              tahuSeuhah: 0,
+            };
+          }
+          return {
+            ...a,
+            tahuAci: recipe.extraAciPerAddon * mult,
+            tahuWalik: recipe.extraWalikPerAddon * mult,
+            tahuSeuhah: 0,
+          };
+        }
+        return { ...a, tahuAci: 0, tahuWalik: 0, tahuSeuhah: 0 };
+      })
+    );
+  };
+
+  const handleSaveRecipe = async (item: MenuItem) => {
+    setSavingRecipe(true);
+    try {
+      const recipe = resolveMenuTahuRecipe(item.name, item);
+      await updateMenuItem(item.id, {
+        name: item.name,
+        category: resolveMenuCategory(item, menuCategories),
+        basePrice: item.basePrice,
+        imageUrl: item.imageUrl,
+        variants: item.variants,
+        addons: recipeAddons.map((a) => ({
+          ...a,
+          tahuAci: sanitizeNonNegNumber(a.tahuAci ?? 0),
+          tahuWalik: sanitizeNonNegNumber(a.tahuWalik ?? 0),
+          tahuSeuhah: sanitizeNonNegNumber(a.tahuSeuhah ?? 0),
+        })),
+        tahuAciPerPortion: sanitizeNonNegNumber(recipeAci.replace(/\D/g, '') || 0),
+        tahuWalikPerPortion: sanitizeNonNegNumber(recipeWalik.replace(/\D/g, '') || 0),
+        tahuSeuhahPerPortion: sanitizeNonNegNumber(recipeSeuhah.replace(/\D/g, '') || 0),
+        extraAciPerAddon: recipe.extraAciPerAddon,
+        extraWalikPerAddon: recipe.extraWalikPerAddon,
+        trackStock: isMenuStockTracked(item),
+        stockQty: sanitizeNonNegNumber(item.stockQty ?? 0),
+        stockPerPortion: getMenuStockPerPortion(item),
+        isActive: item.isActive,
+      });
+      setEditingRecipeMenuId(null);
+      setSavedRecipeNotice(item.name);
+      setTimeout(() => setSavedRecipeNotice(''), 2500);
+    } finally {
+      setSavingRecipe(false);
     }
   };
 
@@ -508,6 +622,277 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
               </>
             )}
           </form>
+
+          {/* 4. Edit Takaran Tahu & Add-on per Menu */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Takaran Tahu per Menu &amp; Add-on
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Edit berapa tahu yang terpotong per 1 porsi maupun per tambahan (misalnya Porsi ++ pakai Tahu Aci atau Tahu Walik).
+                </p>
+              </div>
+              {savedRecipeNotice && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
+                  <Check className="h-3.5 w-3.5" />
+                  Takaran {savedRecipeNotice} Tersimpan
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {menuItems.map((item) => {
+                const recipe = resolveMenuTahuRecipe(item.name, item);
+                const isEditing = editingRecipeMenuId === item.id;
+                const portionParts: string[] = [];
+                if (recipe.aciPerPortion > 0) portionParts.push(`${recipe.aciPerPortion} Aci`);
+                if (recipe.walikPerPortion > 0) portionParts.push(`${recipe.walikPerPortion} Walik`);
+                if (recipe.seuhahPerPortion > 0) portionParts.push(`${recipe.seuhahPerPortion} Seuhah`);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {item.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          1 porsi:{' '}
+                          <strong className="text-slate-700">
+                            {portionParts.length > 0
+                              ? portionParts.join(' + ')
+                              : 'Tidak pakai tahu'}
+                          </strong>
+                        </p>
+                        {(item.addons || []).length > 0 && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Add-on:{' '}
+                            {item.addons
+                              .map((a) => {
+                                const aci = a.tahuAci ?? 0;
+                                const walik = a.tahuWalik ?? 0;
+                                const seuhah = a.tahuSeuhah ?? 0;
+                                const bits: string[] = [];
+                                if (aci > 0) bits.push(`+${aci} Aci`);
+                                if (walik > 0) bits.push(`+${walik} Walik`);
+                                if (seuhah > 0) bits.push(`+${seuhah} Seuhah`);
+                                return `${a.name}${bits.length > 0 ? ` (${bits.join(' ')})` : ''}`;
+                              })
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+
+                      {!isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => openRecipeEditor(item)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Edit
+                        </button>
+                      )}
+                    </div>
+
+                    {isEditing && (
+                      <div className="border-t border-slate-200 pt-2.5 space-y-2.5">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Tahu Aci
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={recipeAci}
+                              onChange={(e) =>
+                                setRecipeAci(e.target.value.replace(/\D/g, ''))
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Tahu Walik
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={recipeWalik}
+                              onChange={(e) =>
+                                setRecipeWalik(e.target.value.replace(/\D/g, ''))
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              Tahu Seuhah
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={recipeSeuhah}
+                              onChange={(e) =>
+                                setRecipeSeuhah(e.target.value.replace(/\D/g, ''))
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        {recipeAddons.length > 0 && (
+                          <div className="space-y-2">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              Takaran Add-on Menu Ini
+                            </p>
+                            {recipeAddons.map((a, idx) => {
+                              const mode = getAddonTahuMode(a);
+                              const aciVal = sanitizeNonNegNumber(a.tahuAci ?? 0);
+                              const walikVal = sanitizeNonNegNumber(a.tahuWalik ?? 0);
+                              const seuhahVal = sanitizeNonNegNumber(a.tahuSeuhah ?? 0);
+                              const defPcs = a.name.includes('++') ? 4 : 2;
+                              return (
+                                <div
+                                  key={a.id}
+                                  className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5"
+                                >
+                                  <p className="text-[11px] font-bold text-slate-800">
+                                    {a.name}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <select
+                                      value={mode}
+                                      onChange={(e) => {
+                                        const nextMode = e.target.value as AddonTahuMode;
+                                        const single = aciVal || walikVal || seuhahVal || defPcs;
+                                        setRecipeAddons((prev) =>
+                                          prev.map((row, i) => {
+                                            if (i !== idx) return row;
+                                            if (nextMode === 'none') {
+                                              return { ...row, tahuAci: 0, tahuWalik: 0, tahuSeuhah: 0 };
+                                            }
+                                            if (nextMode === 'aci') {
+                                              return { ...row, tahuAci: single, tahuWalik: 0, tahuSeuhah: 0 };
+                                            }
+                                            if (nextMode === 'walik') {
+                                              return { ...row, tahuAci: 0, tahuWalik: single, tahuSeuhah: 0 };
+                                            }
+                                            if (nextMode === 'seuhah') {
+                                              return { ...row, tahuAci: 0, tahuWalik: 0, tahuSeuhah: single };
+                                            }
+                                            return {
+                                              ...row,
+                                              tahuAci: aciVal > 0 ? aciVal : 1,
+                                              tahuWalik: walikVal > 0 ? walikVal : 1,
+                                              tahuSeuhah: 0,
+                                            };
+                                          })
+                                        );
+                                      }}
+                                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-800"
+                                    >
+                                      <option value="none">Tidak pakai tahu</option>
+                                      <option value="aci">Tahu Aci</option>
+                                      <option value="walik">Tahu Walik</option>
+                                      <option value="seuhah">Tahu Seuhah</option>
+                                      <option value="mix">Mix (Aci + Walik)</option>
+                                    </select>
+
+                                    {(mode === 'aci' || mode === 'mix') && (
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        title="Pcs Tahu Aci"
+                                        value={aciVal}
+                                        onChange={(e) => {
+                                          const v = sanitizeNonNegNumber(
+                                            e.target.value.replace(/\D/g, '') || 0
+                                          );
+                                          setRecipeAddons((prev) =>
+                                            prev.map((row, i) =>
+                                              i === idx ? { ...row, tahuAci: v } : row
+                                            )
+                                          );
+                                        }}
+                                        className="w-12 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs font-bold text-slate-900"
+                                      />
+                                    )}
+                                    {(mode === 'walik' || mode === 'mix') && (
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        title="Pcs Tahu Walik"
+                                        value={walikVal}
+                                        onChange={(e) => {
+                                          const v = sanitizeNonNegNumber(
+                                            e.target.value.replace(/\D/g, '') || 0
+                                          );
+                                          setRecipeAddons((prev) =>
+                                            prev.map((row, i) =>
+                                              i === idx ? { ...row, tahuWalik: v } : row
+                                            )
+                                          );
+                                        }}
+                                        className="w-12 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs font-bold text-slate-900"
+                                      />
+                                    )}
+                                    {mode === 'seuhah' && (
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        title="Pcs Tahu Seuhah"
+                                        value={seuhahVal}
+                                        onChange={(e) => {
+                                          const v = sanitizeNonNegNumber(
+                                            e.target.value.replace(/\D/g, '') || 0
+                                          );
+                                          setRecipeAddons((prev) =>
+                                            prev.map((row, i) =>
+                                              i === idx ? { ...row, tahuSeuhah: v } : row
+                                            )
+                                          );
+                                        }}
+                                        className="w-12 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs font-bold text-slate-900"
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingRecipeMenuId(null)}
+                            className="flex-1 rounded-lg border border-slate-200 bg-white py-1.5 text-xs font-semibold text-slate-600"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRecipe}
+                            onClick={() => handleSaveRecipe(item)}
+                            className="flex-1 rounded-lg bg-orange-600 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60"
+                          >
+                            {savingRecipe ? 'Menyimpan...' : 'Simpan Takaran'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </section>

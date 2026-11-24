@@ -49,7 +49,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
 
   // Customer info
   const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
   const [areaId, setAreaId] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -313,10 +312,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           areaId: chosenArea.id,
           areaName: sanitizeStr(chosenArea.name, BLUEPRINT_LIMITS.AREA_NAME_MAX),
           customerName: cleanName,
-          customerPhone: sanitizeStr(
-            customerPhone,
-            BLUEPRINT_LIMITS.CUSTOMER_PHONE_MAX
-          ),
+          customerPhone: '',
           items: cleanItems,
           notes: sanitizeStr(notes, BLUEPRINT_LIMITS.NOTES_MAX),
           totalAmount: cleanTotal,
@@ -553,7 +549,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Nama Anda *
               </label>
@@ -564,20 +560,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="Contoh: Ibu Rina"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                No. WhatsApp / HP
-              </label>
-              <input
-                type="tel"
-                maxLength={30}
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="Contoh: 0812..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
               />
             </div>
@@ -614,14 +596,14 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Catatan Pesanan (opsional)
+                Keterangan (opsional)
               </label>
               <textarea
                 rows={2}
                 maxLength={500}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Contoh: Cabe dipisah, alamat blok C no 5"
+                placeholder="Contoh: Cabe dipisah, tidak pedas, atau catatan pesanan"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none"
               />
             </div>
@@ -647,29 +629,20 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           </div>
         </form>
 
-        {/* Menu Catalog Grid (Bottom — matching Catat Pesanan Baru layout & order) */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold text-slate-700">
-              Pilih Menu Makanan & Minuman
-            </h2>
-            <span className="text-[11px] text-slate-400">
-              Ketuk menu untuk menambah
-            </span>
-          </div>
-
+        {/* Menu Catalog (Separated by Category: Makanan, Dessert, etc.) */}
+        <div className="space-y-4">
           {menuCategories.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedMenuCat('ALL')}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                   selectedMenuCat === 'ALL'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Semua
+                Semua Menu
               </button>
               {menuCategories.map((cat) => {
                 const count = activeMenus.filter(
@@ -681,27 +654,43 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => setSelectedMenuCat(cat)}
-                    className={`rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[34px] ${
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap shrink-0 transition-colors min-h-[36px] border ${
                       selectedMenuCat === cat
-                        ? 'bg-orange-600 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? 'border-orange-600 bg-orange-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                     }`}
                   >
-                    {cat}
+                    {cat} ({count})
                   </button>
                 );
               })}
             </div>
           )}
 
-          <div className="space-y-4">
-            {groupedActiveMenus.map(([catName, catMenus]) => (
-              <div key={catName} className="space-y-2">
-                {groupedActiveMenus.length > 1 && (
-                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                    {catName}
-                  </p>
-                )}
+          {groupedActiveMenus.map(([catName, catMenus]) => {
+            const isPickerInCategory =
+              configuringMenu &&
+              resolveMenuCategory(configuringMenu, menuCategories) === catName;
+
+            return (
+              <section
+                key={catName}
+                className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-sm sm:text-base font-extrabold text-slate-900">
+                      Menu {catName}
+                    </h2>
+                    <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                      {catMenus.length} pilihan
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Ketuk untuk tambah
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
                   {catMenus.map((menu) => {
                     const countInCart = items
@@ -730,7 +719,8 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                           <p className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
                             {formatRp(menu.basePrice)}
                           </p>
-                          {(menu.variants.length > 0 || menu.addons.length > 0) && (
+                          {(menu.variants.length > 0 ||
+                            menu.addons.length > 0) && (
                             <p className="text-[11px] text-slate-400 truncate">
                               Ada pilihan
                             </p>
@@ -745,130 +735,133 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                     );
                   })}
                 </div>
-              </div>
-            ))}
-          </div>
 
-          {/* Inline Variant/Addon Picker */}
-          {configuringMenu && (
-            <div
-              ref={pickerRef}
-              className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Atur Pilihan: {configuringMenu.name}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Harga dasar {formatRp(configuringMenu.basePrice)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setConfiguringMenuId(null)}
-                  className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white"
-                >
-                  Tutup
-                </button>
-              </div>
-
-              {configuringMenu.variants.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                    Pilihan
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {configuringMenu.variants.map((v, idx) => (
+                {/* Inline Variant/Addon Picker inside its category card */}
+                {isPickerInCategory && configuringMenu && (
+                  <div
+                    ref={pickerRef}
+                    className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Atur Pilihan: {configuringMenu.name}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Harga dasar {formatRp(configuringMenu.basePrice)}
+                        </p>
+                      </div>
                       <button
-                        key={v.id}
                         type="button"
-                        onClick={() => setSelectedVariantIdx(idx)}
-                        className={`rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
-                          selectedVariantIdx === idx
-                            ? 'bg-orange-600 text-white'
-                            : 'border border-slate-200 bg-white text-slate-700'
-                        }`}
+                        onClick={() => setConfiguringMenuId(null)}
+                        className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white"
                       >
-                        {v.name}
-                        {v.priceDelta > 0 && ` (+${formatRp(v.priceDelta)})`}
+                        Tutup
                       </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                    </div>
 
-              {configuringMenu.addons.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                    Tambahan (opsional)
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {configuringMenu.addons.map((addon) => {
-                      const checked = selectedAddonIds.includes(addon.id);
-                      return (
+                    {configuringMenu.variants.length > 0 && (
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                          Pilihan
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {configuringMenu.variants.map((v, idx) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => setSelectedVariantIdx(idx)}
+                              className={`rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
+                                selectedVariantIdx === idx
+                                  ? 'bg-orange-600 text-white'
+                                  : 'border border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              {v.name}
+                              {v.priceDelta > 0 &&
+                                ` (+${formatRp(v.priceDelta)})`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {configuringMenu.addons.length > 0 && (
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                          Tambahan (opsional)
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {configuringMenu.addons.map((addon) => {
+                            const checked = selectedAddonIds.includes(addon.id);
+                            return (
+                              <button
+                                key={addon.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedAddonIds((prev) =>
+                                    checked
+                                      ? prev.filter((id) => id !== addon.id)
+                                      : [...prev, addon.id]
+                                  )
+                                }
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
+                                  checked
+                                    ? 'bg-slate-900 text-white'
+                                    : 'border border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                {checked && <Check className="h-3.5 w-3.5" />}
+                                <span>{addon.name}</span>
+                                {addon.price > 0 && (
+                                  <span className="font-mono opacity-80">
+                                    +{formatRp(addon.price)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-3 pt-1">
+                      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
                         <button
-                          key={addon.id}
                           type="button"
                           onClick={() =>
-                            setSelectedAddonIds((prev) =>
-                              checked
-                                ? prev.filter((id) => id !== addon.id)
-                                : [...prev, addon.id]
-                            )
+                            setPickerQty((q) => Math.max(1, q - 1))
                           }
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
-                            checked
-                              ? 'bg-slate-900 text-white'
-                              : 'border border-slate-200 bg-white text-slate-700'
-                          }`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
                         >
-                          {checked && <Check className="h-3.5 w-3.5" />}
-                          <span>{addon.name}</span>
-                          {addon.price > 0 && (
-                            <span className="font-mono opacity-80">
-                              +{formatRp(addon.price)}
-                            </span>
-                          )}
+                          <Minus className="h-4 w-4" />
                         </button>
-                      );
-                    })}
+                        <span className="w-7 text-center font-mono text-sm font-bold text-slate-900">
+                          {pickerQty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPickerQty((q) => q + 1)}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleConfirmConfigured}
+                        className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
+                      >
+                        Tambahkan
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-
-              <div className="flex items-center gap-3 pt-1">
-                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <span className="w-7 text-center font-mono text-sm font-bold text-slate-900">
-                    {pickerQty}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPickerQty((q) => q + 1)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleConfirmConfigured}
-                  className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
-                >
-                  Tambahkan
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+                )}
+              </section>
+            );
+          })}
+        </div>
       </main>
     </div>
   );

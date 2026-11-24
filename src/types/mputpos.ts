@@ -35,6 +35,9 @@ export interface MenuAddon {
   id: string;
   name: string;
   price: number;
+  tahuAci?: number;
+  tahuWalik?: number;
+  tahuSeuhah?: number;
 }
 
 export interface UserStore {

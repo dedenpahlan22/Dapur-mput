@@ -65,6 +65,26 @@ import {
   sanitizeNonNegNumber,
   sanitizeStr,
 } from '../utils/format';
+
+function sanitizeMenuAddons(addons: MenuAddon[]): MenuAddon[] {
+  return (addons || []).slice(0, BLUEPRINT_LIMITS.ADDONS_MAX).map((a) => {
+    const clean: MenuAddon = {
+      id: a.id || createSafeId('add'),
+      name: sanitizeStr(a.name || '', BLUEPRINT_LIMITS.MENU_NAME_MAX),
+      price: sanitizeNonNegNumber(a.price),
+    };
+    if (typeof a.tahuAci === 'number') {
+      clean.tahuAci = Math.min(1000, sanitizeNonNegNumber(a.tahuAci));
+    }
+    if (typeof a.tahuWalik === 'number') {
+      clean.tahuWalik = Math.min(1000, sanitizeNonNegNumber(a.tahuWalik));
+    }
+    if (typeof a.tahuSeuhah === 'number') {
+      clean.tahuSeuhah = Math.min(1000, sanitizeNonNegNumber(a.tahuSeuhah));
+    }
+    return clean;
+  });
+}
 import {
   computeOrderMenuStockUsage,
   computeOrderTahuUsage,
@@ -665,7 +685,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           basePrice: sanitizeNonNegNumber(m.basePrice),
           imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
           variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
-          addons: (m.addons || []).slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          addons: (m.addons || [])
+            .slice(0, BLUEPRINT_LIMITS.ADDONS_MAX)
+            .map((a) => ({
+              id: a.id,
+              name: a.name,
+              price: sanitizeNonNegNumber(a.price),
+            })),
           isActive: Boolean(m.isActive),
         })),
       };
@@ -1299,7 +1325,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             BLUEPRINT_LIMITS.IMAGE_URL_MAX
           ),
           variants: input.variants.slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
-          addons: input.addons.slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          addons: sanitizeMenuAddons(input.addons),
           tahuAciPerPortion: Math.min(
             1000,
             sanitizeNonNegNumber(input.tahuAciPerPortion ?? 0)
@@ -1370,7 +1396,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             BLUEPRINT_LIMITS.IMAGE_URL_MAX
           ),
           variants: input.variants.slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
-          addons: input.addons.slice(0, BLUEPRINT_LIMITS.ADDONS_MAX),
+          addons: sanitizeMenuAddons(input.addons),
           tahuAciPerPortion: Math.min(
             1000,
             sanitizeNonNegNumber(input.tahuAciPerPortion ?? 0)

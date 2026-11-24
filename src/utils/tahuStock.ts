@@ -188,7 +188,7 @@ export function resolveMenuTahuRecipe(
   };
 }
 
-function isPorsiPlusAddon(addonName: string): boolean {
+export function isPorsiPlusAddon(addonName: string): boolean {
   const n = (addonName || '').trim().toLowerCase();
   return /porsi\s*(\+|plus)/.test(n);
 }
@@ -208,19 +208,53 @@ export function computeOrderItemTahuUsage(
 
   let extraAciPerPortion = 0;
   let extraWalikPerPortion = 0;
+  let extraSeuhahPerPortion = 0;
   const addons = item.addonNames || [];
-  for (const addon of addons) {
-    if (isPorsiPlusAddon(addon)) {
-      const lower = addon.toLowerCase();
+
+  for (const addonName of addons) {
+    const lower = (addonName || '').trim().toLowerCase();
+    const matchedAddon = (menuItem?.addons || []).find(
+      (a) => (a.name || '').trim().toLowerCase() === lower
+    );
+
+    const hasExplicitAddonTahu =
+      matchedAddon &&
+      (typeof matchedAddon.tahuAci === 'number' ||
+        typeof matchedAddon.tahuWalik === 'number' ||
+        typeof matchedAddon.tahuSeuhah === 'number');
+
+    if (hasExplicitAddonTahu && matchedAddon) {
+      extraAciPerPortion += Math.max(0, Number(matchedAddon.tahuAci || 0));
+      extraWalikPerPortion += Math.max(0, Number(matchedAddon.tahuWalik || 0));
+      extraSeuhahPerPortion += Math.max(0, Number(matchedAddon.tahuSeuhah || 0));
+      continue;
+    }
+
+    if (isPorsiPlusAddon(addonName)) {
+      const multiplier = lower.includes('++') ? 2 : 1;
       if (lower.includes('walik')) {
-        extraWalikPerPortion +=
+        const baseExtra =
           recipe.extraWalikPerAddon > 0 ? recipe.extraWalikPerAddon : 2;
+        extraWalikPerPortion += baseExtra * multiplier;
       } else if (lower.includes('aci') || lower.includes('kocek')) {
-        extraAciPerPortion +=
+        const baseExtra =
           recipe.extraAciPerAddon > 0 ? recipe.extraAciPerAddon : 2;
-      } else {
-        extraAciPerPortion += recipe.extraAciPerAddon;
-        extraWalikPerPortion += recipe.extraWalikPerAddon;
+        extraAciPerPortion += baseExtra * multiplier;
+      } else if (lower.includes('seuhah')) {
+        extraSeuhahPerPortion += 2 * multiplier;
+      } else if (
+        recipe.extraAciPerAddon > 0 ||
+        recipe.extraWalikPerAddon > 0
+      ) {
+        extraAciPerPortion += recipe.extraAciPerAddon * multiplier;
+        extraWalikPerPortion += recipe.extraWalikPerAddon * multiplier;
+      } else if (recipe.aciPerPortion > 0 && recipe.walikPerPortion === 0) {
+        extraAciPerPortion += 2 * multiplier;
+      } else if (recipe.walikPerPortion > 0 && recipe.aciPerPortion === 0) {
+        extraWalikPerPortion += 2 * multiplier;
+      } else if (recipe.aciPerPortion > 0 && recipe.walikPerPortion > 0) {
+        extraAciPerPortion += 1 * multiplier;
+        extraWalikPerPortion += 1 * multiplier;
       }
     }
   }
@@ -228,7 +262,7 @@ export function computeOrderItemTahuUsage(
   return {
     aci: (recipe.aciPerPortion + extraAciPerPortion) * qty,
     walik: (recipe.walikPerPortion + extraWalikPerPortion) * qty,
-    seuhah: recipe.seuhahPerPortion * qty,
+    seuhah: (recipe.seuhahPerPortion + extraSeuhahPerPortion) * qty,
   };
 }
 
@@ -320,7 +354,22 @@ export function calculateTahuAndPongSummary(
     for (const item of order.items) {
       const qty = Math.max(0, Number(item.qty || 0));
       const usage = computeOrderItemTahuUsage(item, menuMap);
-      const hasPorsiPlus = (item.addonNames || []).some(isPorsiPlusAddon) ? qty : 0;
+      const menuItem = menuMap.get(item.menuItemId);
+      const hasExtraTahuAddon = (item.addonNames || []).some((addonName) => {
+        if (isPorsiPlusAddon(addonName)) return true;
+        const lower = (addonName || '').trim().toLowerCase();
+        const matched = (menuItem?.addons || []).find(
+          (a) => (a.name || '').trim().toLowerCase() === lower
+        );
+        return (
+          Boolean(matched) &&
+          Number(matched?.tahuAci || 0) +
+            Number(matched?.tahuWalik || 0) +
+            Number(matched?.tahuSeuhah || 0) >
+            0
+        );
+      });
+      const hasPorsiPlus = hasExtraTahuAddon ? qty : 0;
 
       if (isProc) {
         processedPortionCount += qty;

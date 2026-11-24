@@ -25,10 +25,92 @@ import {
 import {
   getMenuStockPerPortion,
   isMenuStockTracked,
+  isPorsiPlusAddon,
   resolveMenuCategory,
   resolveMenuTahuRecipe,
+  type MenuTahuRecipe,
 } from '../utils/tahuStock';
 import { FoodImage } from './FoodImage';
+
+type AddonTahuMode = 'none' | 'aci' | 'walik' | 'seuhah' | 'mix';
+
+function getAddonTahuMode(addon: MenuAddon): AddonTahuMode {
+  const aci = Math.max(0, Number(addon.tahuAci || 0));
+  const walik = Math.max(0, Number(addon.tahuWalik || 0));
+  const seuhah = Math.max(0, Number(addon.tahuSeuhah || 0));
+  if (aci > 0 && walik > 0) return 'mix';
+  if (aci > 0) return 'aci';
+  if (walik > 0) return 'walik';
+  if (seuhah > 0) return 'seuhah';
+  return 'none';
+}
+
+function resolveAddonPreviewTahu(
+  addon: MenuAddon,
+  recipe: MenuTahuRecipe
+): { aci: number; walik: number; seuhah: number } {
+  const hasExplicit =
+    typeof addon.tahuAci === 'number' ||
+    typeof addon.tahuWalik === 'number' ||
+    typeof addon.tahuSeuhah === 'number';
+  if (hasExplicit) {
+    return {
+      aci: Math.max(0, Number(addon.tahuAci || 0)),
+      walik: Math.max(0, Number(addon.tahuWalik || 0)),
+      seuhah: Math.max(0, Number(addon.tahuSeuhah || 0)),
+    };
+  }
+  if (isPorsiPlusAddon(addon.name)) {
+    const lower = (addon.name || '').trim().toLowerCase();
+    const mult = lower.includes('++') ? 2 : 1;
+    if (lower.includes('walik')) {
+      return {
+        aci: 0,
+        walik: (recipe.extraWalikPerAddon > 0 ? recipe.extraWalikPerAddon : 2) * mult,
+        seuhah: 0,
+      };
+    }
+    if (lower.includes('aci') || lower.includes('kocek')) {
+      return {
+        aci: (recipe.extraAciPerAddon > 0 ? recipe.extraAciPerAddon : 2) * mult,
+        walik: 0,
+        seuhah: 0,
+      };
+    }
+    if (lower.includes('seuhah')) {
+      return { aci: 0, walik: 0, seuhah: 2 * mult };
+    }
+    if (recipe.extraAciPerAddon > 0 || recipe.extraWalikPerAddon > 0) {
+      return {
+        aci: recipe.extraAciPerAddon * mult,
+        walik: recipe.extraWalikPerAddon * mult,
+        seuhah: 0,
+      };
+    }
+    if (recipe.aciPerPortion > 0 && recipe.walikPerPortion === 0) {
+      return { aci: 2 * mult, walik: 0, seuhah: 0 };
+    }
+    if (recipe.walikPerPortion > 0 && recipe.aciPerPortion === 0) {
+      return { aci: 0, walik: 2 * mult, seuhah: 0 };
+    }
+    if (recipe.aciPerPortion > 0 && recipe.walikPerPortion > 0) {
+      return { aci: 1 * mult, walik: 1 * mult, seuhah: 0 };
+    }
+  }
+  return { aci: 0, walik: 0, seuhah: 0 };
+}
+
+function formatAddonTahuBadge(
+  addon: MenuAddon,
+  recipe: MenuTahuRecipe
+): string {
+  const { aci, walik, seuhah } = resolveAddonPreviewTahu(addon, recipe);
+  const parts: string[] = [];
+  if (aci > 0) parts.push(`+${aci} Aci`);
+  if (walik > 0) parts.push(`+${walik} Walik`);
+  if (seuhah > 0) parts.push(`+${seuhah} Seuhah`);
+  return parts.join(' ');
+}
 
 export const MenuView: React.FC = () => {
   const {
@@ -137,7 +219,29 @@ export const MenuView: React.FC = () => {
     setBasePrice(String(item.basePrice));
     setImageUrl(item.imageUrl || '');
     setVariants((item.variants || []).map((v) => ({ ...v })));
-    setAddons((item.addons || []).map((a) => ({ ...a })));
+    setAddons(
+      (item.addons || []).map((a) => {
+        const hasExplicit =
+          typeof a.tahuAci === 'number' ||
+          typeof a.tahuWalik === 'number' ||
+          typeof a.tahuSeuhah === 'number';
+        if (hasExplicit) {
+          return {
+            ...a,
+            tahuAci: sanitizeNonNegNumber(a.tahuAci ?? 0),
+            tahuWalik: sanitizeNonNegNumber(a.tahuWalik ?? 0),
+            tahuSeuhah: sanitizeNonNegNumber(a.tahuSeuhah ?? 0),
+          };
+        }
+        const inferred = resolveAddonPreviewTahu(a, recipe);
+        return {
+          ...a,
+          tahuAci: inferred.aci,
+          tahuWalik: inferred.walik,
+          tahuSeuhah: inferred.seuhah,
+        };
+      })
+    );
     setTahuAciPerPortion(String(recipe.aciPerPortion));
     setTahuWalikPerPortion(String(recipe.walikPerPortion));
     setTahuSeuhahPerPortion(String(recipe.seuhahPerPortion));
@@ -231,7 +335,14 @@ export const MenuView: React.FC = () => {
   const addAddonRow = () => {
     setAddons((prev) => [
       ...prev,
-      { id: createSafeId('add'), name: '', price: 0 },
+      {
+        id: createSafeId('add'),
+        name: '',
+        price: 0,
+        tahuAci: 0,
+        tahuWalik: 0,
+        tahuSeuhah: 0,
+      },
     ]);
   };
 
@@ -257,6 +368,9 @@ export const MenuView: React.FC = () => {
         id: a.id || createSafeId('add'),
         name: a.name.trim(),
         price: sanitizeNonNegNumber(a.price),
+        tahuAci: sanitizeNonNegNumber(a.tahuAci ?? 0),
+        tahuWalik: sanitizeNonNegNumber(a.tahuWalik ?? 0),
+        tahuSeuhah: sanitizeNonNegNumber(a.tahuSeuhah ?? 0),
       }));
 
     setSaving(true);
@@ -621,10 +735,20 @@ export const MenuView: React.FC = () => {
                                   Tambahan:{' '}
                                 </span>
                                 {item.addons
-                                  .map(
-                                    (a) =>
-                                      `${a.name}${a.price > 0 ? ` (+${formatRp(a.price)})` : ''}`
-                                  )
+                                  .map((a) => {
+                                    const tahuBadge = formatAddonTahuBadge(
+                                      a,
+                                      recipe
+                                    );
+                                    const priceLabel =
+                                      a.price > 0
+                                        ? `+${formatRp(a.price)}`
+                                        : '';
+                                    const details = [priceLabel, tahuBadge]
+                                      .filter(Boolean)
+                                      .join(', ');
+                                    return `${a.name}${details ? ` (${details})` : ''}`;
+                                  })
                                   .join(' · ')}
                               </p>
                             )}
@@ -1006,71 +1130,272 @@ export const MenuView: React.FC = () => {
               </div>
 
               {/* Add-ons */}
-              <div className="space-y-2 border-t border-slate-100 pt-3">
+              <div className="space-y-2.5 border-t border-slate-100 pt-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-xs font-bold text-slate-800">
-                      Tambahan / Add-on (opsional)
+                      Tambahan / Add-on &amp; Potong Stok Tahu
                     </p>
                     <p className="text-[11px] text-slate-400">
-                      Contoh: Porsi +, Cabe ++
+                      Contoh: Porsi +, Porsi ++, atau Cabe ++ (bisa pilih pakai Tahu Aci / Walik / Seuhah)
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={addAddonRow}
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200"
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 shrink-0"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Tambah Add-on
                   </button>
                 </div>
 
-                {addons.map((a, idx) => (
-                  <div key={a.id} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={a.name}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setAddons((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, name: val } : item
-                          )
-                        );
-                      }}
-                      placeholder="Nama tambahan"
-                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 min-h-[40px]"
-                    />
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={a.price}
-                      onChange={(e) => {
-                        const val = sanitizeNonNegNumber(
-                          e.target.value.replace(/\D/g, '') || 0
-                        );
-                        setAddons((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, price: val } : item
-                          )
-                        );
-                      }}
-                      placeholder="+Rp"
-                      title="Harga tambahan"
-                      className="w-24 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs font-semibold text-slate-900 tabular-nums min-h-[40px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAddons((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                {addons.map((a, idx) => {
+                  const mode = getAddonTahuMode(a);
+                  const aciCount = sanitizeNonNegNumber(a.tahuAci ?? 0);
+                  const walikCount = sanitizeNonNegNumber(a.tahuWalik ?? 0);
+                  const seuhahCount = sanitizeNonNegNumber(a.tahuSeuhah ?? 0);
+                  const defaultPcs = a.name.includes('++') ? 4 : 2;
+
+                  const handleModeChange = (nextMode: AddonTahuMode) => {
+                    const currentSingle =
+                      aciCount || walikCount || seuhahCount || defaultPcs;
+                    setAddons((prev) =>
+                      prev.map((item, i) => {
+                        if (i !== idx) return item;
+                        if (nextMode === 'none') {
+                          return {
+                            ...item,
+                            tahuAci: 0,
+                            tahuWalik: 0,
+                            tahuSeuhah: 0,
+                          };
+                        }
+                        if (nextMode === 'aci') {
+                          return {
+                            ...item,
+                            tahuAci: currentSingle,
+                            tahuWalik: 0,
+                            tahuSeuhah: 0,
+                          };
+                        }
+                        if (nextMode === 'walik') {
+                          return {
+                            ...item,
+                            tahuAci: 0,
+                            tahuWalik: currentSingle,
+                            tahuSeuhah: 0,
+                          };
+                        }
+                        if (nextMode === 'seuhah') {
+                          return {
+                            ...item,
+                            tahuAci: 0,
+                            tahuWalik: 0,
+                            tahuSeuhah: currentSingle,
+                          };
+                        }
+                        return {
+                          ...item,
+                          tahuAci: aciCount > 0 ? aciCount : 1,
+                          tahuWalik: walikCount > 0 ? walikCount : 1,
+                          tahuSeuhah: 0,
+                        };
+                      })
+                    );
+                  };
+
+                  return (
+                    <div
+                      key={a.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={a.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAddons((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, name: val } : item
+                              )
+                            );
+                          }}
+                          placeholder="Nama tambahan (mis: Porsi ++)"
+                          className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 min-h-[40px]"
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={a.price}
+                          onChange={(e) => {
+                            const val = sanitizeNonNegNumber(
+                              e.target.value.replace(/\D/g, '') || 0
+                            );
+                            setAddons((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, price: val } : item
+                              )
+                            );
+                          }}
+                          placeholder="+Rp"
+                          title="Harga tambahan"
+                          className="w-24 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900 tabular-nums min-h-[40px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAddons((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-semibold text-slate-600">
+                          Pakai Tahu:
+                        </span>
+                        <select
+                          value={mode}
+                          onChange={(e) =>
+                            handleModeChange(e.target.value as AddonTahuMode)
+                          }
+                          className="flex-1 min-w-[140px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 min-h-[36px]"
+                        >
+                          <option value="none">Tidak pakai tahu</option>
+                          <option value="aci">Tahu Aci</option>
+                          <option value="walik">Tahu Walik</option>
+                          <option value="seuhah">Tahu Seuhah</option>
+                          <option value="mix">Mix (Aci + Walik)</option>
+                        </select>
+
+                        {mode === 'aci' && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={aciCount}
+                              onChange={(e) => {
+                                const val = sanitizeNonNegNumber(
+                                  e.target.value.replace(/\D/g, '') || 0
+                                );
+                                setAddons((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, tahuAci: val } : item
+                                  )
+                                );
+                              }}
+                              className="w-16 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[36px]"
+                            />
+                            <span className="text-[11px] text-slate-500">
+                              pcs
+                            </span>
+                          </div>
+                        )}
+
+                        {mode === 'walik' && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={walikCount}
+                              onChange={(e) => {
+                                const val = sanitizeNonNegNumber(
+                                  e.target.value.replace(/\D/g, '') || 0
+                                );
+                                setAddons((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, tahuWalik: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-16 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[36px]"
+                            />
+                            <span className="text-[11px] text-slate-500">
+                              pcs
+                            </span>
+                          </div>
+                        )}
+
+                        {mode === 'seuhah' && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={seuhahCount}
+                              onChange={(e) => {
+                                const val = sanitizeNonNegNumber(
+                                  e.target.value.replace(/\D/g, '') || 0
+                                );
+                                setAddons((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, tahuSeuhah: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-16 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[36px]"
+                            />
+                            <span className="text-[11px] text-slate-500">
+                              pcs
+                            </span>
+                          </div>
+                        )}
+
+                        {mode === 'mix' && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-500">
+                              Aci
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={aciCount}
+                              onChange={(e) => {
+                                const val = sanitizeNonNegNumber(
+                                  e.target.value.replace(/\D/g, '') || 0
+                                );
+                                setAddons((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, tahuAci: val } : item
+                                  )
+                                );
+                              }}
+                              className="w-12 rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[36px]"
+                            />
+                            <span className="text-[11px] text-slate-500">
+                              Walik
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={walikCount}
+                              onChange={(e) => {
+                                const val = sanitizeNonNegNumber(
+                                  e.target.value.replace(/\D/g, '') || 0
+                                );
+                                setAddons((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, tahuWalik: val }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-12 rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums min-h-[36px]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </form>
 

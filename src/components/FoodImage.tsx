@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { UtensilsCrossed } from 'lucide-react';
 
 interface FoodImageProps {
@@ -7,14 +7,24 @@ interface FoodImageProps {
   className?: string;
 }
 
+export function resolvePublicAssetUrl(src?: string): string | undefined {
+  if (!src) return src;
+  if (src.startsWith('/src/assets/')) {
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+    return `${base}${src}`;
+  }
+  return src;
+}
+
 export const FoodImage: React.FC<FoodImageProps> = ({
   src,
   alt,
   className = '',
 }) => {
   const [failed, setFailed] = useState(false);
+  const resolvedSrc = useMemo(() => resolvePublicAssetUrl(src), [src]);
 
-  if (!src || failed) {
+  if (!resolvedSrc || failed) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-orange-50 to-amber-100 text-orange-700 ${className}`}
@@ -27,7 +37,7 @@ export const FoodImage: React.FC<FoodImageProps> = ({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
