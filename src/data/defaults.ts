@@ -2,6 +2,15 @@ import type { MenuAddon, MenuVariant } from '../types/mputpos';
 
 export const DEFAULT_LOGO_URL = '/src/assets/images/mputpos_logo_1794996347197.jpg';
 
+export const DEFAULT_PAYMENT_INFO = {
+  bankName: 'BCA',
+  accountNumber: '7370434292',
+  accountHolder: 'Putri Aprilianti',
+  qrisImagePath: '/assets/aistudio/Kode_QRIS_Dapur_Mput-1_45ced2bb.png',
+  qrisMerchantName: 'DAPUR MPUT',
+  qrisNmid: 'ID1026643339306',
+} as const;
+
 export const DEFAULT_MENU_CATEGORIES: string[] = ['Makanan', 'Dessert'];
 
 export interface DefaultMenuSeed {

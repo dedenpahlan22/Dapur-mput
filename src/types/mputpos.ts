@@ -96,6 +96,7 @@ export interface MenuItem {
   stockQty?: number;
   stockPerPortion?: number;
   isActive: boolean;
+  showInCustomerLink?: boolean;
   sortOrder: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -151,8 +152,20 @@ export interface PublicStorefront {
     variants: MenuVariant[];
     addons: MenuAddon[];
     isActive: boolean;
+    showInCustomerLink?: boolean;
   }[];
   updatedAt?: Timestamp;
+}
+
+export interface IncomingOrderNotification {
+  id: string;
+  orderId: string;
+  sheetId: string;
+  customerName: string;
+  areaName: string;
+  totalAmount: number;
+  itemSummary: string;
+  createdAtMs: number;
 }
 
 export interface PublicOrderSubmission {

@@ -49,6 +49,7 @@ import {
   BLUEPRINT_LIMITS,
   type Area,
   type Expense,
+  type IncomingOrderNotification,
   type MenuAddon,
   type MenuItem,
   type MenuVariant,
@@ -62,9 +63,18 @@ import {
 } from '../types/mputpos';
 import {
   createSafeId,
+  formatRp,
   sanitizeNonNegNumber,
   sanitizeStr,
 } from '../utils/format';
+import {
+  computeOrderMenuStockUsage,
+  computeOrderTahuUsage,
+  getStoreMenuCategories,
+  isMenuStockTracked,
+  resolveMenuCategory,
+  type TahuUsage,
+} from '../utils/tahuStock';
 
 function sanitizeMenuAddons(addons: MenuAddon[]): MenuAddon[] {
   return (addons || []).slice(0, BLUEPRINT_LIMITS.ADDONS_MAX).map((a) => {
@@ -85,14 +95,6 @@ function sanitizeMenuAddons(addons: MenuAddon[]): MenuAddon[] {
     return clean;
   });
 }
-import {
-  computeOrderMenuStockUsage,
-  computeOrderTahuUsage,
-  getStoreMenuCategories,
-  isMenuStockTracked,
-  resolveMenuCategory,
-  type TahuUsage,
-} from '../utils/tahuStock';
 
 interface OrderInput {
   sheetId: string;
@@ -121,6 +123,7 @@ interface MenuItemInput {
   stockQty?: number;
   stockPerPortion?: number;
   isActive: boolean;
+  showInCustomerLink?: boolean;
 }
 
 interface ExpenseInput {
@@ -163,6 +166,9 @@ interface StoreContextValue {
   setActiveSheetId: (id: string) => void;
   quotaError: string | null;
   dismissQuotaError: () => void;
+  incomingNotifications: IncomingOrderNotification[];
+  dismissIncomingNotification: (id: string) => void;
+  clearIncomingNotifications: () => void;
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerEmailAccount: (
@@ -202,6 +208,10 @@ interface StoreContextValue {
   deleteArea: (areaId: string) => Promise<void>;
   createMenuItem: (input: MenuItemInput) => Promise<void>;
   updateMenuItem: (menuItemId: string, input: MenuItemInput) => Promise<void>;
+  toggleMenuCustomerLink: (
+    menuItemId: string,
+    showInCustomerLink: boolean
+  ) => Promise<void>;
   deleteMenuItem: (menuItemId: string) => Promise<void>;
   seedMissingTahuMenus: () => Promise<number>;
   createOrder: (input: OrderInput) => Promise<void>;
@@ -250,8 +260,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   >([]);
   const [activeSheetId, setActiveSheetId] = useState<string>('');
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [incomingNotifications, setIncomingNotifications] = useState<
+    IncomingOrderNotification[]
+  >([]);
 
   const importingRef = useRef<Set<string>>(new Set());
+  const notifiedOrderIdsRef = useRef<Set<string>>(new Set());
+  const ordersInitialLoadedRef = useRef<boolean>(false);
   const sheetsRef = useRef<Sheet[]>([]);
   const areasRef = useRef<Area[]>([]);
   const activeSheetIdRef = useRef<string>('');
@@ -270,6 +285,92 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [activeSheetId]);
 
   const dismissQuotaError = useCallback(() => setQuotaError(null), []);
+
+  const dismissIncomingNotification = useCallback((id: string) => {
+    setIncomingNotifications((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
+  const clearIncomingNotifications = useCallback(() => {
+    setIncomingNotifications([]);
+  }, []);
+
+  const pushIncomingNotification = useCallback(
+    (payload: Omit<IncomingOrderNotification, 'id' | 'createdAtMs'>) => {
+      if (notifiedOrderIdsRef.current.has(payload.orderId)) return;
+      notifiedOrderIdsRef.current.add(payload.orderId);
+
+      const notif: IncomingOrderNotification = {
+        ...payload,
+        id: payload.orderId,
+        createdAtMs: Date.now(),
+      };
+      setIncomingNotifications((prev) => [notif, ...prev].slice(0, 5));
+
+      // Pleasant Web Audio chime for incoming order
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const now = ctx.currentTime;
+          const notes = [587.33, 880]; // D5 -> A5
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+            gain.gain.setValueAtTime(0.001, now + idx * 0.13);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.13 + 0.02);
+            gain.gain.exponentialRampToValueAtTime(
+              0.001,
+              now + idx * 0.13 + 0.28
+            );
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.13);
+            osc.stop(now + idx * 0.13 + 0.3);
+          });
+          window.setTimeout(() => {
+            ctx.close().catch(() => {});
+          }, 900);
+        }
+      } catch {
+        // Ignore audio playback block before user interaction
+      }
+
+      // System notification if browser permission is granted
+      try {
+        if (
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          const title = `Pesanan Masuk: ${payload.customerName}`;
+          const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
+          if (navigator.serviceWorker?.controller) {
+            navigator.serviceWorker.ready
+              .then((reg) =>
+                reg.showNotification(title, {
+                  body,
+                  icon: './pwa-192x192.png',
+                  tag: `order-${payload.orderId}`,
+                })
+              )
+              .catch(() => {
+                new Notification(title, { body, icon: './pwa-192x192.png' });
+              });
+          } else {
+            new Notification(title, { body, icon: './pwa-192x192.png' });
+          }
+        }
+      } catch {
+        // Ignore unsupported Notification contexts
+      }
+    },
+    []
+  );
 
   const reportFirestoreError: (
     err: unknown,
@@ -363,6 +464,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             stockQty: m.stockQty,
             stockPerPortion: m.stockPerPortion,
             isActive: true,
+            showInCustomerLink: true,
             sortOrder: m.sortOrder,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -547,6 +649,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         captureSnapshotError(err, OperationType.LIST, `users/${uid}/menuItems`)
     );
 
+    ordersInitialLoadedRef.current = false;
+    notifiedOrderIdsRef.current.clear();
+
     const unsubOrders = onSnapshot(
       query(
         collection(db, 'users', uid, 'orders'),
@@ -560,6 +665,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             const tb = b.createdAt?.toMillis?.() ?? Date.now();
             return tb - ta;
           });
+
+        if (!ordersInitialLoadedRef.current) {
+          for (const ord of list) {
+            notifiedOrderIdsRef.current.add(ord.id);
+          }
+          ordersInitialLoadedRef.current = true;
+        } else {
+          for (const change of snap.docChanges()) {
+            if (change.type === 'added') {
+              const data = change.doc.data() as Omit<Order, 'id'>;
+              if (data.source === 'customer') {
+                const summary = (data.items || [])
+                  .slice(0, 2)
+                  .map((it) => `${it.qty}x ${it.menuName}`)
+                  .join(', ');
+                const extra =
+                  (data.items || []).length > 2
+                    ? ` +${data.items.length - 2} menu`
+                    : '';
+                pushIncomingNotification({
+                  orderId: change.doc.id,
+                  sheetId: data.sheetId,
+                  customerName: data.customerName || 'Pelanggan Online',
+                  areaName: data.areaName || 'Online',
+                  totalAmount: Number(data.totalAmount || 0),
+                  itemSummary: `${summary}${extra}` || 'Pesanan baru',
+                });
+              }
+            }
+          }
+        }
+
         setOrders(list);
         loadedFlags.orders = true;
         checkAllLoaded();
@@ -675,25 +812,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           0,
           BLUEPRINT_LIMITS.MENU_CATEGORIES_MAX
         ),
-        menuItems: menuItems.slice(0, 100).map((m) => ({
-          id: m.id,
-          name: sanitizeStr(m.name, BLUEPRINT_LIMITS.MENU_NAME_MAX),
-          category: sanitizeStr(
-            resolveMenuCategory(m, resolvedCategories),
-            BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
-          ),
-          basePrice: sanitizeNonNegNumber(m.basePrice),
-          imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
-          variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
-          addons: (m.addons || [])
-            .slice(0, BLUEPRINT_LIMITS.ADDONS_MAX)
-            .map((a) => ({
-              id: a.id,
-              name: a.name,
-              price: sanitizeNonNegNumber(a.price),
-            })),
-          isActive: Boolean(m.isActive),
-        })),
+        menuItems: menuItems
+          .filter((m) => m.showInCustomerLink !== false)
+          .slice(0, 100)
+          .map((m) => ({
+            id: m.id,
+            name: sanitizeStr(m.name, BLUEPRINT_LIMITS.MENU_NAME_MAX),
+            category: sanitizeStr(
+              resolveMenuCategory(m, resolvedCategories),
+              BLUEPRINT_LIMITS.CATEGORY_NAME_MAX
+            ),
+            basePrice: sanitizeNonNegNumber(m.basePrice),
+            imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
+            variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
+            addons: (m.addons || [])
+              .slice(0, BLUEPRINT_LIMITS.ADDONS_MAX)
+              .map((a) => ({
+                id: a.id,
+                name: a.name,
+                price: sanitizeNonNegNumber(a.price),
+              })),
+            isActive: Boolean(m.isActive),
+          })),
       };
 
       const payloadHash = JSON.stringify(payloadWithoutTimestamp);
@@ -832,20 +972,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               .join(' | ');
 
             const newOrderId = `cust_${d.id}`.slice(0, BLUEPRINT_LIMITS.ID_MAX);
+            const customerDisplayName =
+              sanitizeStr(
+                po.customerName,
+                BLUEPRINT_LIMITS.CUSTOMER_NAME_MAX
+              ) || 'Pelanggan Online';
+            const areaDisplayName = sanitizeStr(
+              targetArea.name,
+              BLUEPRINT_LIMITS.AREA_NAME_MAX
+            );
             const batch = writeBatch(db);
             batch.set(doc(db, 'users', uid, 'orders', newOrderId), {
               ownerId: uid,
               sheetId: targetSheet.id,
               areaId: targetArea.id,
-              areaName: sanitizeStr(
-                targetArea.name,
-                BLUEPRINT_LIMITS.AREA_NAME_MAX
-              ),
-              customerName:
-                sanitizeStr(
-                  po.customerName,
-                  BLUEPRINT_LIMITS.CUSTOMER_NAME_MAX
-                ) || 'Pelanggan Online',
+              areaName: areaDisplayName,
+              customerName: customerDisplayName,
               customerPhone: sanitizeStr(
                 po.customerPhone || '',
                 BLUEPRINT_LIMITS.CUSTOMER_PHONE_MAX
@@ -861,6 +1003,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             });
             batch.delete(d.ref);
             await batch.commit();
+
+            const summary = cleanItems
+              .slice(0, 2)
+              .map((it) => `${it.qty}x ${it.menuName}`)
+              .join(', ');
+            const extra =
+              cleanItems.length > 2 ? ` +${cleanItems.length - 2} menu` : '';
+            pushIncomingNotification({
+              orderId: newOrderId,
+              sheetId: targetSheet.id,
+              customerName: customerDisplayName,
+              areaName: areaDisplayName,
+              totalAmount,
+              itemSummary: `${summary}${extra}` || 'Pesanan baru',
+            });
           } catch (err) {
             if (isQuotaExceededError(err)) {
               setQuotaError(
@@ -1356,6 +1513,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             sanitizeNonNegNumber(input.stockPerPortion ?? 1)
           ),
           isActive: Boolean(input.isActive),
+          showInCustomerLink: input.showInCustomerLink !== false,
           sortOrder: nextSort,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1429,6 +1587,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             )
           ),
           isActive: Boolean(input.isActive),
+          showInCustomerLink:
+            typeof input.showInCustomerLink === 'boolean'
+              ? input.showInCustomerLink
+              : existing?.showInCustomerLink !== false,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -1436,6 +1598,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     },
     [user, menuItems, menuCategories]
+  );
+
+  const toggleMenuCustomerLink = useCallback(
+    async (menuItemId: string, showInCustomerLink: boolean) => {
+      if (!user) return;
+      const path = `users/${user.uid}/menuItems/${menuItemId}`;
+      try {
+        await updateDoc(doc(db, 'users', user.uid, 'menuItems', menuItemId), {
+          showInCustomerLink: Boolean(showInCustomerLink),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user]
   );
 
   const deleteMenuItem = useCallback(
@@ -1488,6 +1666,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           stockQty: m.stockQty,
           stockPerPortion: m.stockPerPortion,
           isActive: true,
+          showInCustomerLink: true,
           sortOrder: nextSort++,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1957,6 +2136,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       setActiveSheetId,
       quotaError,
       dismissQuotaError,
+      incomingNotifications,
+      dismissIncomingNotification,
+      clearIncomingNotifications,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -1980,6 +2162,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteArea,
       createMenuItem,
       updateMenuItem,
+      toggleMenuCustomerLink,
       deleteMenuItem,
       seedMissingTahuMenus,
       createOrder,
@@ -2012,6 +2195,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       activeSheetId,
       quotaError,
       dismissQuotaError,
+      incomingNotifications,
+      dismissIncomingNotification,
+      clearIncomingNotifications,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -2035,6 +2221,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteArea,
       createMenuItem,
       updateMenuItem,
+      toggleMenuCustomerLink,
       deleteMenuItem,
       seedMissingTahuMenus,
       createOrder,

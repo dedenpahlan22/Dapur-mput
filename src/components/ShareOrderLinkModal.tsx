@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, Link2, Share2, X } from 'lucide-react';
+import { BellRing, Check, Copy, ExternalLink, Link2, Share2, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 interface ShareOrderLinkModalProps {
@@ -57,6 +57,12 @@ export const ShareOrderLinkModal: React.FC<ShareOrderLinkModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [notifPermission, setNotifPermission] = useState<string>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'unsupported';
+    }
+    return Notification.permission;
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -394,6 +400,60 @@ export const ShareOrderLinkModal: React.FC<ShareOrderLinkModalProps> = ({
               {customerOrderLink}
             </div>
           </div>
+
+          {/* Notifikasi Pesanan Masuk */}
+          {notifPermission !== 'unsupported' && (() => {
+            const inIframe =
+              typeof window !== 'undefined' && window.self !== window.top;
+            return (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <div className="flex items-start gap-2 min-w-0">
+                  <BellRing
+                    className={`h-4 w-4 shrink-0 mt-0.5 ${
+                      notifPermission === 'granted'
+                        ? 'text-emerald-600'
+                        : 'text-orange-600'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900">
+                      Notifikasi Pesanan Masuk
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {notifPermission === 'granted'
+                        ? 'Aktif! Bunyi & notifikasi muncul saat pesanan masuk.'
+                        : notifPermission === 'denied'
+                          ? inIframe
+                            ? 'Notif di dalam aplikasi & bunyi tetap aktif. Untuk notif popup HP, buka lewat link Vercel/APK.'
+                            : 'Izin notif popup HP nonaktif di browser (buka ikon gembok/setelan situs Chrome → Notifikasi → Izinkan). Notif di dalam aplikasi tetap aktif.'
+                          : 'Aktifkan agar bunyi & notif HP muncul saat pelanggan kirim pesanan.'}
+                    </p>
+                  </div>
+                </div>
+                {notifPermission === 'default' && !inIframe && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await Notification.requestPermission();
+                        setNotifPermission(res);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 shrink-0 min-h-[34px]"
+                  >
+                    Aktifkan
+                  </button>
+                )}
+                {notifPermission === 'granted' && (
+                  <span className="rounded-lg bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-700 shrink-0">
+                    Aktif
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           {statusMsg && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">

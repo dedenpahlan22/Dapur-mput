@@ -106,7 +106,7 @@ service cloud.firestore {
           'ownerId', 'name', 'category', 'basePrice', 'imageUrl', 'variants', 'addons',
           'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon',
           'trackStock', 'stockQty', 'stockPerPortion',
-          'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+          'isActive', 'showInCustomerLink', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == userId
@@ -128,6 +128,7 @@ service cloud.firestore {
         && (!('stockQty' in data) || (data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 1000000))
         && (!('stockPerPortion' in data) || (data.stockPerPortion is number && data.stockPerPortion >= 0 && data.stockPerPortion <= 1000))
         && data.isActive is bool
+        && (!('showInCustomerLink' in data) || data.showInCustomerLink is bool)
         && data.sortOrder is number && data.sortOrder >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -324,10 +325,12 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'isActive', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon', 'isActive', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon', 'trackStock', 'stockQty', 'stockPerPortion', 'isActive', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'basePrice', 'imageUrl', 'variants', 'addons', 'tahuAciPerPortion', 'tahuWalikPerPortion', 'tahuSeuhahPerPortion', 'extraAciPerAddon', 'extraWalikPerAddon', 'trackStock', 'stockQty', 'stockPerPortion', 'isActive', 'showInCustomerLink', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['trackStock', 'stockQty', 'stockPerPortion', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['showInCustomerLink', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(menuItemId) && isOwner(userId) && userStoreExists(userId);

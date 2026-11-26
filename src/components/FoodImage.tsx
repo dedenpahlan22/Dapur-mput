@@ -9,7 +9,7 @@ interface FoodImageProps {
 
 export function resolvePublicAssetUrl(src?: string): string | undefined {
   if (!src) return src;
-  if (src.startsWith('/src/assets/')) {
+  if (src.startsWith('/src/assets/') || src.startsWith('/assets/')) {
     const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
     return `${base}${src}`;
   }

@@ -6,6 +6,8 @@ import {
   Eye,
   EyeOff,
   FolderCog,
+  Globe,
+  Link2Off,
   Package,
   Pencil,
   Plus,
@@ -121,6 +123,7 @@ export const MenuView: React.FC = () => {
     deleteMenuCategory,
     createMenuItem,
     updateMenuItem,
+    toggleMenuCustomerLink,
     deleteMenuItem,
     seedMissingTahuMenus,
   } = useStore();
@@ -148,6 +151,7 @@ export const MenuView: React.FC = () => {
   const [stockQty, setStockQty] = useState('0');
   const [stockPerPortion, setStockPerPortion] = useState('1');
   const [isActive, setIsActive] = useState(true);
+  const [showInCustomerLink, setShowInCustomerLink] = useState(true);
 
   const [uploadingImg, setUploadingImg] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -202,6 +206,7 @@ export const MenuView: React.FC = () => {
     setStockQty('0');
     setStockPerPortion('1');
     setIsActive(true);
+    setShowInCustomerLink(true);
     setErrorMsg('');
     setModalOpen(true);
   };
@@ -245,6 +250,7 @@ export const MenuView: React.FC = () => {
     setStockQty(String(sanitizeNonNegNumber(item.stockQty ?? 0)));
     setStockPerPortion(String(getMenuStockPerPortion(item)));
     setIsActive(item.isActive);
+    setShowInCustomerLink(item.showInCustomerLink !== false);
     setErrorMsg('');
     setModalOpen(true);
   };
@@ -292,6 +298,7 @@ export const MenuView: React.FC = () => {
         stockQty: sanitizeNonNegNumber(item.stockQty ?? 0),
         stockPerPortion: getMenuStockPerPortion(item),
         isActive: item.isActive,
+        showInCustomerLink: item.showInCustomerLink !== false,
       });
     } finally {
       e.target.value = '';
@@ -316,6 +323,7 @@ export const MenuView: React.FC = () => {
       stockQty: sanitizeNonNegNumber(item.stockQty ?? 0),
       stockPerPortion: getMenuStockPerPortion(item),
       isActive: !item.isActive,
+      showInCustomerLink: item.showInCustomerLink !== false,
     });
   };
 
@@ -402,6 +410,7 @@ export const MenuView: React.FC = () => {
           sanitizeNonNegNumber(stockPerPortion.replace(/\D/g, '') || 1)
         ),
         isActive,
+        showInCustomerLink,
       };
       if (editingItem) {
         await updateMenuItem(editingItem.id, payload);
@@ -651,7 +660,7 @@ export const MenuView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(item)}
-                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold min-h-[34px] ${
+                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold min-h-[34px] shrink-0 ${
                               item.isActive
                                 ? 'bg-emerald-50 text-emerald-700'
                                 : 'bg-slate-100 text-slate-600'
@@ -666,6 +675,38 @@ export const MenuView: React.FC = () => {
                               <>
                                 <EyeOff className="h-3.5 w-3.5" />
                                 <span>Habis</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2">
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Link Pelanggan
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleMenuCustomerLink(
+                                item.id,
+                                item.showInCustomerLink === false
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors min-h-[30px] ${
+                              item.showInCustomerLink !== false
+                                ? 'bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100'
+                                : 'bg-slate-200/80 text-slate-600 border border-slate-300/70 hover:bg-slate-200'
+                            }`}
+                          >
+                            {item.showInCustomerLink !== false ? (
+                              <>
+                                <Globe className="h-3.5 w-3.5" />
+                                <span>Ditampilkan</span>
+                              </>
+                            ) : (
+                              <>
+                                <Link2Off className="h-3.5 w-3.5" />
+                                <span>Disembunyikan</span>
                               </>
                             )}
                           </button>
@@ -893,6 +934,27 @@ export const MenuView: React.FC = () => {
                   required
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none min-h-[44px]"
                 />
+              </div>
+
+              {/* Visibilitas Link Pelanggan */}
+              <div className="rounded-2xl border border-sky-200/80 bg-sky-50/50 p-3.5">
+                <label className="flex items-start justify-between gap-3 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Tampilkan di Link Pelanggan
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Jika dimatikan, menu tetap ada di aplikasi kasir tapi tidak
+                      muncul di halaman link pemesanan pelanggan.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={showInCustomerLink}
+                    onChange={(e) => setShowInCustomerLink(e.target.checked)}
+                    className="mt-0.5 h-5 w-5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0"
+                  />
+                </label>
               </div>
 
               {/* Hitungan Stok Menu Sendiri (Untuk Dessert & Menu Baru) */}

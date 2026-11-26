@@ -211,6 +211,10 @@
         "isActive": {
           "type": "boolean"
         },
+        "showInCustomerLink": {
+          "type": "boolean",
+          "description": "Whether the menu item is visible on the public customer order link."
+        },
         "sortOrder": {
           "type": "number"
         },

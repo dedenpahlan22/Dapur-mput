@@ -2,14 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  Copy,
+  Download,
+  Landmark,
   MapPin,
   Minus,
   Plus,
+  QrCode,
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
 import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
-import { DEFAULT_LOGO_URL } from '../data/defaults';
+import { DEFAULT_LOGO_URL, DEFAULT_PAYMENT_INFO } from '../data/defaults';
 import { db, isQuotaExceededError } from '../lib/firebase';
 import {
   BLUEPRINT_LIMITS,
@@ -22,8 +26,218 @@ import {
   sanitizeNonNegNumber,
   sanitizeStr,
 } from '../utils/format';
-import { FoodImage } from './FoodImage';
+import { FoodImage, resolvePublicAssetUrl } from './FoodImage';
 import { getStoreMenuCategories, resolveMenuCategory } from '../utils/tahuStock';
+
+interface CustomerPaymentCardProps {
+  totalAmount?: number;
+  defaultMethod?: 'bank' | 'qris' | null;
+}
+
+const CustomerPaymentCard: React.FC<CustomerPaymentCardProps> = ({
+  totalAmount = 0,
+  defaultMethod = null,
+}) => {
+  const [activeMethod, setActiveMethod] = useState<'bank' | 'qris' | null>(
+    defaultMethod
+  );
+  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [downloadingQris, setDownloadingQris] = useState(false);
+  const [qrisDownloadMsg, setQrisDownloadMsg] = useState('');
+
+  const qrisImageUrl = useMemo(
+    () => resolvePublicAssetUrl(DEFAULT_PAYMENT_INFO.qrisImagePath) || '',
+    []
+  );
+
+  const handleCopyAccount = async () => {
+    const text = DEFAULT_PAYMENT_INFO.accountNumber;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAccount(true);
+      window.setTimeout(() => setCopiedAccount(false), 2500);
+    } catch {
+      try {
+        const input = document.createElement('textarea');
+        input.value = text;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+        setCopiedAccount(true);
+        window.setTimeout(() => setCopiedAccount(false), 2500);
+      } catch {
+        setCopiedAccount(false);
+      }
+    }
+  };
+
+  const handleDownloadQris = async () => {
+    if (!qrisImageUrl || downloadingQris) return;
+    setDownloadingQris(true);
+    setQrisDownloadMsg('');
+    try {
+      const response = await fetch(qrisImageUrl);
+      if (!response.ok) throw new Error('Gagal mengunduh gambar QRIS');
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = 'QRIS-Dapur-Mput.png';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      setQrisDownloadMsg('Barcode QRIS berhasil didownload!');
+      window.setTimeout(() => setQrisDownloadMsg(''), 3000);
+    } catch {
+      const link = document.createElement('a');
+      link.href = qrisImageUrl;
+      link.download = 'QRIS-Dapur-Mput.png';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setQrisDownloadMsg('Silakan simpan / screenshot barcode QRIS.');
+      window.setTimeout(() => setQrisDownloadMsg(''), 3500);
+    } finally {
+      setDownloadingQris(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+            Info Pembayaran
+          </h2>
+          <p className="text-xs text-slate-500">
+            Klik metode pembayaran di bawah untuk melihat rekening atau barcode QRIS.
+          </p>
+        </div>
+        {totalAmount > 0 && (
+          <span className="rounded-lg bg-orange-50 px-2.5 py-1 font-mono text-xs font-extrabold text-orange-700 border border-orange-200 shrink-0">
+            {formatRp(totalAmount)}
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() =>
+            setActiveMethod((prev) => (prev === 'bank' ? null : 'bank'))
+          }
+          className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-colors min-h-[44px] ${
+            activeMethod === 'bank'
+              ? 'border-blue-600 bg-blue-600 text-white'
+              : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+          }`}
+        >
+          <Landmark className="h-4 w-4 shrink-0" />
+          <span>Transfer Bank BCA</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setActiveMethod((prev) => (prev === 'qris' ? null : 'qris'))
+          }
+          className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-colors min-h-[44px] ${
+            activeMethod === 'qris'
+              ? 'border-emerald-600 bg-emerald-600 text-white'
+              : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+          }`}
+        >
+          <QrCode className="h-4 w-4 shrink-0" />
+          <span>Bayar pakai QRIS</span>
+        </button>
+      </div>
+
+      {activeMethod === 'bank' && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                Transfer Bank {DEFAULT_PAYMENT_INFO.bankName}
+              </p>
+              <p className="font-mono text-xl font-extrabold text-slate-900 tracking-wide mt-0.5 tabular-nums">
+                {DEFAULT_PAYMENT_INFO.accountNumber}
+              </p>
+              <p className="text-xs font-semibold text-slate-700 mt-0.5">
+                a/n {DEFAULT_PAYMENT_INFO.accountHolder}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyAccount}
+            className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors min-h-[42px] ${
+              copiedAccount
+                ? 'bg-emerald-600 text-white'
+                : 'bg-blue-600 text-white hover:bg-blue-700'
+            }`}
+          >
+            {copiedAccount ? (
+              <>
+                <Check className="h-4 w-4" />
+                <span>Nomor Rekening Tersalin!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4" />
+                <span>Salin Nomor Rekening</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {activeMethod === 'qris' && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+          <div className="text-center space-y-1">
+            <p className="text-xs font-extrabold text-slate-900">
+              {DEFAULT_PAYMENT_INFO.qrisMerchantName}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Bisa scan pakai GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO &amp; semua e-wallet
+            </p>
+          </div>
+
+          <div className="mx-auto max-w-[260px] overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xs">
+            <img
+              src={qrisImageUrl}
+              alt={`QRIS ${DEFAULT_PAYMENT_INFO.qrisMerchantName}`}
+              className="w-full h-auto rounded-xl object-contain"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadQris}
+            disabled={downloadingQris}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 min-h-[42px]"
+          >
+            <Download className="h-4 w-4" />
+            <span>
+              {downloadingQris ? 'Menyiapkan Barcode...' : 'Download Barcode QRIS'}
+            </span>
+          </button>
+
+          {qrisDownloadMsg && (
+            <p className="text-center text-xs font-semibold text-emerald-700">
+              {qrisDownloadMsg}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
 
 interface CustomerOrderViewProps {
   storeId: string;
@@ -106,7 +320,10 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   }, [fixedAreaId, storefront]);
 
   const activeMenus = useMemo(
-    () => (storefront?.menuItems || []).filter((m) => m.isActive),
+    () =>
+      (storefront?.menuItems || []).filter(
+        (m) => m.isActive && m.showInCustomerLink !== false
+      ),
     [storefront]
   );
 
@@ -424,6 +641,11 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
             </div>
           </div>
 
+          <CustomerPaymentCard
+            totalAmount={submittedSummary.totalAmount}
+            defaultMethod="qris"
+          />
+
           <button
             type="button"
             onClick={() => setSubmittedSummary(null)}
@@ -628,6 +850,9 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
             </button>
           </div>
         </form>
+
+        {/* Payment Info Card (Transfer BCA / Downloadable QRIS) */}
+        <CustomerPaymentCard totalAmount={totalAmount} />
 
         {/* Menu Catalog (Separated by Category: Makanan, Dessert, etc.) */}
         <div className="space-y-4">
