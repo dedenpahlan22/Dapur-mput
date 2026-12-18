@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Bell,
   BellRing,
   Calculator,
   ChevronDown,
@@ -108,6 +109,12 @@ const AppShell: React.FC = () => {
     incomingNotifications,
     dismissIncomingNotification,
     clearIncomingNotifications,
+    bellNotifications,
+    unreadBellCount,
+    markBellNotificationRead,
+    markAllBellNotificationsRead,
+    clearBellNotifications,
+    requestOrderNotificationPermission,
     setActiveSheetId,
   } = useStore();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
@@ -127,6 +134,7 @@ const AppShell: React.FC = () => {
     return 'orders';
   });
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
   const [quickOrderModalOpen, setQuickOrderModalOpen] = useState(false);
   const [notifPermission, setNotifPermission] = useState<string>(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -136,13 +144,8 @@ const AppShell: React.FC = () => {
   });
 
   const handleRequestBrowserNotifications = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const result = await Notification.requestPermission();
-      setNotifPermission(result);
-    } catch {
-      // Ignore unsupported permission prompts
-    }
+    const result = await requestOrderNotificationPermission();
+    setNotifPermission(result);
   };
 
   if (!authReady) {
@@ -304,9 +307,164 @@ const AppShell: React.FC = () => {
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Notification Bell + PWA + Profile */}
+          <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
+
+            {/* Notification Bell Inbox for Customer-Link Orders */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setBellOpen((v) => !v);
+                  setBrandMenuOpen(false);
+                }}
+                aria-expanded={bellOpen}
+                aria-label="Pesanan dari Link Pelanggan"
+                title="Notifikasi Pesanan Link Pelanggan"
+                className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                  unreadBellCount > 0
+                    ? 'border-orange-300 bg-orange-50 text-orange-600 hover:bg-orange-100'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Bell className="h-4 w-4" />
+                {unreadBellCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-extrabold text-white ring-2 ring-white">
+                    {unreadBellCount > 9 ? '9+' : unreadBellCount}
+                  </span>
+                )}
+              </button>
+
+              {bellOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setBellOpen(false)}
+                  />
+                  <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-11 z-50 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 bg-slate-50/70">
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-extrabold text-slate-900">
+                          Pesanan Link Pelanggan
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {unreadBellCount > 0
+                            ? `${unreadBellCount} pesanan belum dibuka`
+                            : 'Semua pesanan masuk sudah dilihat'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {unreadBellCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllBellNotificationsRead}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            Tandai Dibaca
+                          </button>
+                        )}
+                        {bellNotifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={clearBellNotifications}
+                            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                      {bellNotifications.length === 0 ? (
+                        <div className="px-4 py-8 text-center space-y-1.5">
+                          <Bell className="mx-auto h-6 w-6 text-slate-300" />
+                          <p className="text-xs font-semibold text-slate-600">
+                            Belum ada pesanan masuk dari link pelanggan
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Pesanan baru dari link pelanggan otomatis muncul di sini.
+                          </p>
+                        </div>
+                      ) : (
+                        bellNotifications.map((notif) => {
+                          const timeStr = new Date(
+                            notif.createdAtMs
+                          ).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          });
+                          return (
+                            <button
+                              key={notif.id}
+                              type="button"
+                              onClick={() => {
+                                if (notif.sheetId) {
+                                  setActiveSheetId(notif.sheetId);
+                                }
+                                setActiveTab('orders');
+                                markBellNotificationRead(notif.id);
+                                dismissIncomingNotification(notif.id);
+                                setBellOpen(false);
+                              }}
+                              className={`w-full px-4 py-3 text-left transition-colors hover:bg-orange-50/50 flex items-start gap-2.5 ${
+                                !notif.isRead ? 'bg-orange-50/40' : 'bg-white'
+                              }`}
+                            >
+                              <span
+                                className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                                  !notif.isRead
+                                    ? 'bg-orange-600'
+                                    : 'bg-slate-300'
+                                }`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-extrabold text-slate-900 truncate">
+                                    {notif.customerName}
+                                  </p>
+                                  <span className="font-mono text-[10px] font-semibold text-slate-400 shrink-0">
+                                    {timeStr}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 truncate mt-0.5">
+                                  {notif.itemSummary}
+                                </p>
+                                <div className="mt-1 flex items-center justify-between gap-2">
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                    {notif.areaName}
+                                  </span>
+                                  <span className="font-mono text-xs font-extrabold text-orange-600 tabular-nums">
+                                    {formatRp(notif.totalAmount)}
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {notifPermission !== 'granted' && (
+                      <div className="border-t border-slate-100 bg-slate-50 px-4 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-600">
+                          Ingin muncul popup di layar HP?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRequestBrowserNotifications}
+                          className="rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-orange-700 shrink-0"
+                        >
+                          Aktifkan
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
@@ -393,6 +551,7 @@ const AppShell: React.FC = () => {
                     onClick={() => {
                       if (notif.sheetId) setActiveSheetId(notif.sheetId);
                       setActiveTab('orders');
+                      markBellNotificationRead(notif.id);
                       dismissIncomingNotification(notif.id);
                     }}
                     className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[34px]"

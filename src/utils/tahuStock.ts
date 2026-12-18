@@ -320,7 +320,9 @@ export interface TahuPongCalculation {
   totalPongToBuy: number;
   // Gross tahu pong if ignoring current stock (useful for reference)
   grossPongUnprocessed: number;
-  // Cost formula: Rp 5.000 per 12 tahu pong
+  // Cost formula: configurable pricePerPack per pcsPerPack tahu pong (defaults Rp 5.000 / 12 pcs)
+  packPrice: number;
+  pcsPerPack: number;
   packsOf12Needed: number;
   packPurchaseCost: number;
   exactProportionalCost: number;
@@ -331,7 +333,8 @@ export interface TahuPongCalculation {
 export function calculateTahuAndPongSummary(
   orders: Order[],
   menuItems: MenuItem[],
-  stock: TahuUsage
+  stock: TahuUsage,
+  packConfig?: { pricePerPack?: number; pcsPerPack?: number }
 ): TahuPongCalculation {
   const menuMap = new Map(menuItems.map((m) => [m.id, m]));
   const perMenuMap = new Map<string, PerMenuStats>();
@@ -436,11 +439,20 @@ export function calculateTahuAndPongSummary(
     Math.ceil((neededFromUnprocessed.aci + neededFromUnprocessed.walik) / 2) +
     neededFromUnprocessed.seuhah;
 
+  const packPrice =
+    typeof packConfig?.pricePerPack === 'number' && packConfig.pricePerPack >= 0
+      ? Math.round(packConfig.pricePerPack)
+      : TAHU_PONG_PRICE_PER_PACK;
+  const pcsPerPack =
+    typeof packConfig?.pcsPerPack === 'number' && packConfig.pcsPerPack >= 1
+      ? Math.round(packConfig.pcsPerPack)
+      : TAHU_PONG_PCS_PER_PACK;
+
   const packsOf12Needed =
-    totalPongToBuy > 0 ? Math.ceil(totalPongToBuy / TAHU_PONG_PCS_PER_PACK) : 0;
-  const packPurchaseCost = packsOf12Needed * TAHU_PONG_PRICE_PER_PACK;
+    totalPongToBuy > 0 ? Math.ceil(totalPongToBuy / pcsPerPack) : 0;
+  const packPurchaseCost = packsOf12Needed * packPrice;
   const exactProportionalCost = Math.round(
-    (totalPongToBuy / TAHU_PONG_PCS_PER_PACK) * TAHU_PONG_PRICE_PER_PACK
+    (totalPongToBuy / pcsPerPack) * packPrice
   );
 
   const perMenu = Array.from(perMenuMap.values()).sort(
@@ -461,6 +473,8 @@ export function calculateTahuAndPongSummary(
     pongNeededForSeuhah,
     totalPongToBuy,
     grossPongUnprocessed,
+    packPrice,
+    pcsPerPack,
     packsOf12Needed,
     packPurchaseCost,
     exactProportionalCost,

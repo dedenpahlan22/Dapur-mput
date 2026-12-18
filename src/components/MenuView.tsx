@@ -1404,6 +1404,42 @@ export const MenuView: React.FC = () => {
                           </div>
                         )}
                       </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[11px] text-slate-500">
+                          Tampilan di Link Pelanggan:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextVal = !(a.showInCustomerLink !== false);
+                            setAddons((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, showInCustomerLink: nextVal }
+                                  : item
+                              )
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold border transition-colors ${
+                            a.showInCustomerLink !== false
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                              : 'border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          }`}
+                        >
+                          {a.showInCustomerLink !== false ? (
+                            <>
+                              <Eye className="h-3 w-3" />
+                              <span>Tampil</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-3 w-3" />
+                              <span>Sembunyi</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

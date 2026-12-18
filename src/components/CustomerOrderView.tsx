@@ -355,12 +355,13 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     [activeMenus, configuringMenuId]
   );
 
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (configuringMenuId && pickerRef.current) {
-      pickerRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [configuringMenuId]);
+  const configuringVisibleAddons = useMemo(
+    () =>
+      (configuringMenu?.addons || []).filter(
+        (a) => a.showInCustomerLink !== false
+      ),
+    [configuringMenu]
+  );
 
   const totalAmount = useMemo(
     () => items.reduce((s, it) => s + it.subtotal, 0),
@@ -374,7 +375,10 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
 
   const handleTapMenu = (menu: PublicStorefront['menuItems'][number]) => {
     const hasVariants = (menu.variants || []).length > 0;
-    const hasAddons = (menu.addons || []).length > 0;
+    const visibleAddons = (menu.addons || []).filter(
+      (a) => a.showInCustomerLink !== false
+    );
+    const hasAddons = visibleAddons.length > 0;
 
     if (!hasVariants && !hasAddons) {
       setItems((prev) => {
@@ -423,7 +427,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
     const variantName = variant ? variant.name : '';
     const variantDelta = variant ? variant.priceDelta : 0;
 
-    const chosenAddons = (configuringMenu.addons || []).filter((a) =>
+    const chosenAddons = configuringVisibleAddons.filter((a) =>
       selectedAddonIds.includes(a.id)
     );
     const addonNames = chosenAddons.map((a) => a.name);
@@ -893,10 +897,6 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           )}
 
           {groupedActiveMenus.map(([catName, catMenus]) => {
-            const isPickerInCategory =
-              configuringMenu &&
-              resolveMenuCategory(configuringMenu, menuCategories) === catName;
-
             return (
               <section
                 key={catName}
@@ -921,6 +921,9 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                     const countInCart = items
                       .filter((i) => i.menuItemId === menu.id)
                       .reduce((s, i) => s + i.qty, 0);
+                    const hasVisibleAddons = (menu.addons || []).some(
+                      (a) => a.showInCustomerLink !== false
+                    );
                     return (
                       <button
                         key={menu.id}
@@ -944,8 +947,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                           <p className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
                             {formatRp(menu.basePrice)}
                           </p>
-                          {(menu.variants.length > 0 ||
-                            menu.addons.length > 0) && (
+                          {(menu.variants.length > 0 || hasVisibleAddons) && (
                             <p className="text-[11px] text-slate-400 truncate">
                               Ada pilihan
                             </p>
@@ -960,134 +962,159 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
                     );
                   })}
                 </div>
-
-                {/* Inline Variant/Addon Picker inside its category card */}
-                {isPickerInCategory && configuringMenu && (
-                  <div
-                    ref={pickerRef}
-                    className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Atur Pilihan: {configuringMenu.name}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Harga dasar {formatRp(configuringMenu.basePrice)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setConfiguringMenuId(null)}
-                        className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-white"
-                      >
-                        Tutup
-                      </button>
-                    </div>
-
-                    {configuringMenu.variants.length > 0 && (
-                      <div>
-                        <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                          Pilihan
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {configuringMenu.variants.map((v, idx) => (
-                            <button
-                              key={v.id}
-                              type="button"
-                              onClick={() => setSelectedVariantIdx(idx)}
-                              className={`rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
-                                selectedVariantIdx === idx
-                                  ? 'bg-orange-600 text-white'
-                                  : 'border border-slate-200 bg-white text-slate-700'
-                              }`}
-                            >
-                              {v.name}
-                              {v.priceDelta > 0 &&
-                                ` (+${formatRp(v.priceDelta)})`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {configuringMenu.addons.length > 0 && (
-                      <div>
-                        <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                          Tambahan (opsional)
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {configuringMenu.addons.map((addon) => {
-                            const checked = selectedAddonIds.includes(addon.id);
-                            return (
-                              <button
-                                key={addon.id}
-                                type="button"
-                                onClick={() =>
-                                  setSelectedAddonIds((prev) =>
-                                    checked
-                                      ? prev.filter((id) => id !== addon.id)
-                                      : [...prev, addon.id]
-                                  )
-                                }
-                                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[40px] ${
-                                  checked
-                                    ? 'bg-slate-900 text-white'
-                                    : 'border border-slate-200 bg-white text-slate-700'
-                                }`}
-                              >
-                                {checked && <Check className="h-3.5 w-3.5" />}
-                                <span>{addon.name}</span>
-                                {addon.price > 0 && (
-                                  <span className="font-mono opacity-80">
-                                    +{formatRp(addon.price)}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-3 pt-1">
-                      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPickerQty((q) => Math.max(1, q - 1))
-                          }
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                        >
-                          <Minus className="h-4 w-4" />
-                        </button>
-                        <span className="w-7 text-center font-mono text-sm font-bold text-slate-900">
-                          {pickerQty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPickerQty((q) => q + 1)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleConfirmConfigured}
-                        className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
-                      >
-                        Tambahkan
-                      </button>
-                    </div>
-                  </div>
-                )}
               </section>
             );
           })}
         </div>
       </main>
+
+      {/* Front Popup Modal for Menu Variants & Add-ons */}
+      {configuringMenu && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-0 sm:p-4"
+          onClick={() => setConfiguringMenuId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Atur Pilihan ${configuringMenu.name}`}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-orange-200 bg-white p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <FoodImage
+                  src={configuringMenu.imageUrl}
+                  alt={configuringMenu.name}
+                  className="h-12 w-12 shrink-0 rounded-xl border border-slate-100"
+                />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-orange-600">
+                    Pilih Tambahan / Opsi
+                  </p>
+                  <h3 className="font-display text-base font-extrabold text-slate-900 truncate">
+                    {configuringMenu.name}
+                  </h3>
+                  <p className="font-mono text-xs font-semibold text-slate-500">
+                    Harga dasar {formatRp(configuringMenu.basePrice)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfiguringMenuId(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200"
+                aria-label="Tutup pilihan"
+              >
+                <span className="text-sm font-bold">✕</span>
+              </button>
+            </div>
+
+            {configuringMenu.variants.length > 0 && (
+              <div>
+                <p className="text-xs font-bold text-slate-700 mb-2">Pilihan</p>
+                <div className="flex flex-wrap gap-2">
+                  {configuringMenu.variants.map((v, idx) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setSelectedVariantIdx(idx)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[42px] transition-colors ${
+                        selectedVariantIdx === idx
+                          ? 'bg-orange-600 text-white shadow-xs'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {v.name}
+                      {v.priceDelta > 0 && ` (+${formatRp(v.priceDelta)})`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {configuringVisibleAddons.length > 0 && (
+              <div>
+                <p className="text-xs font-bold text-slate-700 mb-2">
+                  Tambahan (opsional)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {configuringVisibleAddons.map((addon) => {
+                    const checked = selectedAddonIds.includes(addon.id);
+                    return (
+                      <button
+                        key={addon.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedAddonIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== addon.id)
+                              : [...prev, addon.id]
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold min-h-[42px] transition-colors ${
+                          checked
+                            ? 'bg-slate-900 text-white'
+                            : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {checked && <Check className="h-3.5 w-3.5" />}
+                        <span>{addon.name}</span>
+                        {addon.price > 0 && (
+                          <span className="font-mono opacity-80">
+                            +{formatRp(addon.price)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3 border-t border-slate-100 pt-3">
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs hover:bg-slate-100"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <span className="w-7 text-center font-mono text-sm font-bold text-slate-900">
+                  {pickerQty}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPickerQty((q) => q + 1)}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs hover:bg-slate-100"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleConfirmConfigured}
+                className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
+              >
+                Tambahkan ·{' '}
+                {formatRp(
+                  Math.max(
+                    0,
+                    configuringMenu.basePrice +
+                      (configuringMenu.variants?.[selectedVariantIdx]
+                        ?.priceDelta || 0) +
+                      configuringVisibleAddons
+                        .filter((a) => selectedAddonIds.includes(a.id))
+                        .reduce((s, a) => s + a.price, 0)
+                  ) * pickerQty
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

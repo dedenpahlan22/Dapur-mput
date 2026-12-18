@@ -1,19 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BellRing,
   Camera,
   Check,
+  ChevronDown,
   Cloud,
+  Eye,
+  EyeOff,
   LogOut,
   MapPin,
   Pencil,
   Plus,
   RotateCcw,
+  Search,
   Sheet as SheetIcon,
+  SlidersHorizontal,
+  Smartphone,
+  Store,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { DEFAULT_LOGO_URL } from '../data/defaults';
-import { compressImageFromFile } from '../utils/format';
+import type { MenuAddon, MenuItem } from '../types/mputpos';
+import { compressImageFromFile, formatRp } from '../utils/format';
+import { resolveMenuCategory } from '../utils/tahuStock';
 import { FoodImage } from './FoodImage';
 import { PWAInstallCard } from './PWAInstallButton';
 
@@ -23,7 +34,12 @@ export const SettingsView: React.FC = () => {
     store,
     sheets,
     areas,
+    menuCategories,
+    menuItems,
     updateStoreBranding,
+    quickUpdateMenuVisibility,
+    requestOrderNotificationPermission,
+    sendTestOrderNotification,
     createSheet,
     renameSheet,
     deleteSheet,
@@ -50,12 +66,135 @@ export const SettingsView: React.FC = () => {
   const [editAreaName, setEditAreaName] = useState('');
   const [confirmDeleteAreaId, setConfirmDeleteAreaId] = useState<string | null>(null);
 
+  // Photo-free quick menu & add-on manager
+  const [quickMenuSearch, setQuickMenuSearch] = useState('');
+  const [quickMenuCategory, setQuickMenuCategory] = useState('ALL');
+  const [updatingMenuId, setUpdatingMenuId] = useState<string | null>(null);
+
+  // Filter-style collapsible sections (all closed by default)
+  const [openSections, setOpenSections] = useState<{
+    sheets: boolean;
+    areas: boolean;
+    quickMenu: boolean;
+    branding: boolean;
+    notifications: boolean;
+    appAccount: boolean;
+  }>({
+    sheets: false,
+    areas: false,
+    quickMenu: false,
+    branding: false,
+    notifications: false,
+    appAccount: false,
+  });
+
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  // Notification permission state
+  const [notifStatus, setNotifStatus] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'unsupported';
+    const isNative = Boolean(
+      (
+        window as unknown as {
+          Capacitor?: { isNativePlatform?: () => boolean };
+        }
+      ).Capacitor?.isNativePlatform?.()
+    );
+    if (isNative) return 'native';
+    if (!('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [notifFeedback, setNotifFeedback] = useState('');
+
   useEffect(() => {
     if (store) {
       setStoreName(store.storeName || 'MputPos');
       setLogoUrl(store.logoUrl || DEFAULT_LOGO_URL);
     }
   }, [store]);
+
+  const filteredQuickMenus = useMemo(() => {
+    const q = quickMenuSearch.trim().toLowerCase();
+    return menuItems.filter((m) => {
+      const cat = resolveMenuCategory(m, menuCategories);
+      if (quickMenuCategory !== 'ALL' && cat !== quickMenuCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
+        (m.addons || []).some((a) => a.name.toLowerCase().includes(q))
+      );
+    });
+  }, [menuItems, menuCategories, quickMenuCategory, quickMenuSearch]);
+
+  const handleToggleMenuActive = async (menu: MenuItem) => {
+    setUpdatingMenuId(menu.id);
+    try {
+      await quickUpdateMenuVisibility(menu.id, {
+        isActive: !menu.isActive,
+      });
+    } finally {
+      setUpdatingMenuId(null);
+    }
+  };
+
+  const handleToggleMenuLink = async (menu: MenuItem) => {
+    setUpdatingMenuId(menu.id);
+    try {
+      const currentlyShown = menu.showInCustomerLink !== false;
+      await quickUpdateMenuVisibility(menu.id, {
+        showInCustomerLink: !currentlyShown,
+      });
+    } finally {
+      setUpdatingMenuId(null);
+    }
+  };
+
+  const handleToggleAddonLink = async (menu: MenuItem, addon: MenuAddon) => {
+    setUpdatingMenuId(menu.id);
+    try {
+      const nextAddons = (menu.addons || []).map((a) =>
+        a.id === addon.id
+          ? { ...a, showInCustomerLink: !(a.showInCustomerLink !== false) }
+          : a
+      );
+      await quickUpdateMenuVisibility(menu.id, {
+        addons: nextAddons,
+      });
+    } finally {
+      setUpdatingMenuId(null);
+    }
+  };
+
+  const handleEnableNotifications = async () => {
+    const res = await requestOrderNotificationPermission();
+    setNotifStatus(res);
+    if (res === 'granted') {
+      setNotifFeedback('Notifikasi popup HP aktif! Silakan coba tombol Tes.');
+      await sendTestOrderNotification();
+    } else if (res === 'blocked_iframe') {
+      setNotifFeedback(
+        'Diblokir tampilan preview. Buka langsung di Chrome / aplikasi terpasang (Vercel/APK).'
+      );
+    } else if (res === 'denied') {
+      setNotifFeedback(
+        'Izin ditolak browser. Aktifkan di Setelan Situs Chrome -> Notifikasi -> Izinkan.'
+      );
+    } else {
+      setNotifFeedback('Perangkat ini tidak mendukung popup notifikasi browser.');
+    }
+    setTimeout(() => setNotifFeedback(''), 5000);
+  };
+
+  const handleTestNotification = async () => {
+    await sendTestOrderNotification();
+    setNotifFeedback('Tes suara & popup notifikasi telah dikirim.');
+    setTimeout(() => setNotifFeedback(''), 3500);
+  };
 
   const handlePickLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -124,363 +263,802 @@ export const SettingsView: React.FC = () => {
     setEditingAreaId(null);
   };
 
+  const notifBadgeLabel =
+    notifStatus === 'granted' || notifStatus === 'native'
+      ? 'Aktif'
+      : notifStatus === 'denied'
+        ? 'Diblokir'
+        : notifStatus === 'unsupported'
+          ? 'Tidak Didukung'
+          : 'Belum Aktif';
+
+  const notifBadgeClass =
+    notifStatus === 'granted' || notifStatus === 'native'
+      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+      : notifStatus === 'denied'
+        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+        : 'bg-amber-50 text-amber-700 border border-amber-200';
+
+  const shownMenuCount = useMemo(
+    () => menuItems.filter((m) => m.showInCustomerLink !== false).length,
+    [menuItems]
+  );
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Left Column: Branding & Account & PWA */}
-      <div className="lg:col-span-5 space-y-5">
-        {/* Branding & Logo from Album */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white p-5 space-y-4">
-          <div>
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Logo & Nama Aplikasi
-            </h2>
-            <p className="text-xs text-slate-500">
-              Ganti logo MputPos dari album foto di HP Anda.
-            </p>
-          </div>
+    <div className="space-y-3">
+      <div className="px-1 pb-1">
+        <p className="text-xs text-slate-500">
+          Ketuk salah satu menu pengaturan di bawah untuk membuka atau menutup pengaturannya.
+        </p>
+      </div>
 
-          <div className="flex items-center gap-4">
-            <FoodImage
-              src={logoUrl}
-              alt="Logo MputPos"
-              className="h-16 w-16 shrink-0 rounded-2xl border border-slate-200"
-            />
-            <div className="flex flex-wrap gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[40px]">
-                <Camera className="h-4 w-4" />
-                <span>Pilih Logo dari Album</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handlePickLogo}
-                  className="hidden"
-                />
-              </label>
-
-              {logoUrl !== DEFAULT_LOGO_URL && (
-                <button
-                  type="button"
-                  onClick={handleResetLogo}
-                  disabled={savingBrand}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset</span>
-                </button>
-              )}
+      {/* 1. Kelola Sheet Tanggal (Collapsible Filter Style) */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.sheets
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('sheets')}
+          aria-expanded={openSections.sheets}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <SheetIcon className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Kelola Sheet Tanggal
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Pisahkan pesanan berdasarkan tanggal dan ubah namanya kapan saja.
+              </p>
             </div>
           </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+              {sheets.length} sheet
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.sheets ? 'rotate-180 text-orange-600' : ''
+              }`}
+            />
+          </div>
+        </button>
 
-          <form onSubmit={handleSaveBrandName} className="space-y-2.5 pt-1">
-            <label className="block text-xs font-semibold text-slate-700">
-              Nama Aplikasi / Usaha
-            </label>
-            <div className="flex gap-2">
+        {openSections.sheets && (
+          <div className="border-t border-slate-100">
+            <form
+              onSubmit={handleAddSheet}
+              className="flex gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-3"
+            >
               <input
                 type="text"
-                value={storeName}
-                onChange={(e) => setStoreName(e.target.value)}
-                maxLength={80}
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[42px]"
+                value={newSheetName}
+                onChange={(e) => setNewSheetName(e.target.value)}
+                placeholder="Tambah sheet baru (misal: Tanggal 13)"
+                maxLength={60}
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none min-h-[42px]"
               />
               <button
                 type="submit"
-                disabled={savingBrand}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 min-h-[42px]"
+                className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[42px] shrink-0"
               >
-                Simpan
+                <Plus className="h-4 w-4" />
+                <span>Tambah</span>
               </button>
-            </div>
-            {brandSavedMsg && (
-              <p className="text-xs font-semibold text-emerald-600">
-                {brandSavedMsg}
-              </p>
-            )}
-          </form>
-        </section>
+            </form>
 
-        {/* PWA Install & Account */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white p-5 space-y-4">
-          <div>
-            <h2 className="font-display text-base font-bold text-slate-900">
-              Aplikasi & Akun Sinkronisasi
-            </h2>
-            <p className="text-xs text-slate-500">
-              Kelola status pemasangan aplikasi & akun penyimpanan cloud Anda.
-            </p>
-          </div>
-
-          <PWAInstallCard variant="settings" />
-
-          {user && (
-            <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'Akun'}
-                    referrerPolicy="no-referrer"
-                    className="h-10 w-10 rounded-full border border-slate-200 object-cover"
-                  />
-                ) : (
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100 text-sm font-bold text-orange-700">
-                    {(user.displayName || user.email || 'M')[0].toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900 truncate">
-                    {user.displayName || 'Penjual MputPos'}
-                  </p>
-                  <p className="text-xs text-slate-500 truncate">{user.email}</p>
-                </div>
-                <Cloud className="h-4 w-4 text-emerald-600 shrink-0" />
-              </div>
-
-              <button
-                type="button"
-                onClick={logout}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50/70 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors min-h-[42px]"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>Keluar dari Akun</span>
-              </button>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Right Column: Sheets & Area Management */}
-      <div className="lg:col-span-7 space-y-5">
-        {/* Kelola Sheet Tanggal */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
-          <div className="border-b border-slate-100 px-5 py-4 flex items-center gap-2.5">
-            <SheetIcon className="h-4 w-4 text-orange-600" />
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Kelola Sheet Tanggal
-              </h2>
-              <p className="text-xs text-slate-500">
-                Pisahkan pesanan berdasarkan tanggal (misal Tanggal 11, Tanggal 12)
-                dan ubah namanya kapan saja.
-              </p>
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleAddSheet}
-            className="flex gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-3"
-          >
-            <input
-              type="text"
-              value={newSheetName}
-              onChange={(e) => setNewSheetName(e.target.value)}
-              placeholder="Tambah sheet baru (misal: Tanggal 13)"
-              maxLength={60}
-              className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none min-h-[42px]"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[42px] shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah</span>
-            </button>
-          </form>
-
-          <div className="divide-y divide-slate-100">
-            {sheets.map((sheet) => (
-              <div
-                key={sheet.id}
-                className="flex items-center justify-between gap-3 px-5 py-3"
-              >
-                {editingSheetId === sheet.id ? (
-                  <div className="flex flex-1 items-center gap-2">
-                    <input
-                      type="text"
-                      value={editSheetName}
-                      onChange={(e) => setEditSheetName(e.target.value)}
-                      maxLength={60}
-                      className="flex-1 rounded-xl border border-orange-400 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none min-h-[40px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSaveSheetRename(sheet.id)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>Simpan</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingSheetId(null)}
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 min-h-[40px]"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <span className="text-sm font-bold text-slate-900 truncate">
-                      {sheet.name}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+            <div className="divide-y divide-slate-100">
+              {sheets.map((sheet) => (
+                <div
+                  key={sheet.id}
+                  className="flex items-center justify-between gap-3 px-5 py-3"
+                >
+                  {editingSheetId === sheet.id ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        type="text"
+                        value={editSheetName}
+                        onChange={(e) => setEditSheetName(e.target.value)}
+                        maxLength={60}
+                        className="flex-1 rounded-xl border border-orange-400 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none min-h-[40px]"
+                      />
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingSheetId(sheet.id);
-                          setEditSheetName(sheet.name);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                        onClick={() => handleSaveSheetRename(sheet.id)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                        <span>Ubah Nama</span>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Simpan</span>
                       </button>
-
-                      {sheets.length > 1 &&
-                        (confirmDeleteSheetId === sheet.id ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await deleteSheet(sheet.id);
-                              setConfirmDeleteSheetId(null);
-                            }}
-                            className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white min-h-[36px]"
-                          >
-                            Yakin Hapus?
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteSheetId(sheet.id)}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                            aria-label={`Hapus ${sheet.name}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        ))}
+                      <button
+                        type="button"
+                        onClick={() => setEditingSheetId(null)}
+                        className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 min-h-[40px]"
+                      >
+                        Batal
+                      </button>
                     </div>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
+                  ) : (
+                    <>
+                      <span className="text-sm font-bold text-slate-900 truncate">
+                        {sheet.name}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSheetId(sheet.id);
+                            setEditSheetName(sheet.name);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Ubah Nama</span>
+                        </button>
 
-        {/* Kelola Filter Area */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
-          <div className="border-b border-slate-100 px-5 py-4 flex items-center gap-2.5">
-            <MapPin className="h-4 w-4 text-orange-600" />
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900">
+                        {sheets.length > 1 &&
+                          (confirmDeleteSheetId === sheet.id ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteSheet(sheet.id);
+                                setConfirmDeleteSheetId(null);
+                              }}
+                              className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white min-h-[36px]"
+                            >
+                              Yakin Hapus?
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSheetId(sheet.id)}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              aria-label={`Hapus ${sheet.name}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Kelola Filter Area (Collapsible Filter Style) */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.areas
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('areas')}
+          aria-expanded={openSections.areas}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <MapPin className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
                 Kelola Filter Area
               </h2>
-              <p className="text-xs text-slate-500">
-                Ubah nama area (misal Area A, Area B, atau nama komplek/wilayah)
-                sesuai rute pengiriman Anda.
+              <p className="text-xs text-slate-500 truncate">
+                Ubah atau tambah nama area sesuai rute pengiriman Anda.
               </p>
             </div>
           </div>
-
-          <form
-            onSubmit={handleAddArea}
-            className="flex gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-3"
-          >
-            <input
-              type="text"
-              value={newAreaName}
-              onChange={(e) => setNewAreaName(e.target.value)}
-              placeholder="Tambah area baru (misal: Area D / Perumahan)"
-              maxLength={50}
-              className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none min-h-[42px]"
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+              {areas.length} area
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.areas ? 'rotate-180 text-orange-600' : ''
+              }`}
             />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[42px] shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah</span>
-            </button>
-          </form>
+          </div>
+        </button>
 
-          <div className="divide-y divide-slate-100">
-            {areas.map((area) => (
-              <div
-                key={area.id}
-                className="flex items-center justify-between gap-3 px-5 py-3"
+        {openSections.areas && (
+          <div className="border-t border-slate-100">
+            <form
+              onSubmit={handleAddArea}
+              className="flex gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-3"
+            >
+              <input
+                type="text"
+                value={newAreaName}
+                onChange={(e) => setNewAreaName(e.target.value)}
+                placeholder="Tambah area baru (misal: Area D / Perumahan)"
+                maxLength={50}
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none min-h-[42px]"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[42px] shrink-0"
               >
-                {editingAreaId === area.id ? (
-                  <div className="flex flex-1 items-center gap-2">
-                    <input
-                      type="text"
-                      value={editAreaName}
-                      onChange={(e) => setEditAreaName(e.target.value)}
-                      maxLength={50}
-                      className="flex-1 rounded-xl border border-orange-400 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none min-h-[40px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSaveAreaRename(area.id)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>Simpan</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingAreaId(null)}
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 min-h-[40px]"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <span className="text-sm font-bold text-slate-900 truncate">
-                      {area.name}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                <Plus className="h-4 w-4" />
+                <span>Tambah</span>
+              </button>
+            </form>
+
+            <div className="divide-y divide-slate-100">
+              {areas.map((area) => (
+                <div
+                  key={area.id}
+                  className="flex items-center justify-between gap-3 px-5 py-3"
+                >
+                  {editingAreaId === area.id ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        type="text"
+                        value={editAreaName}
+                        onChange={(e) => setEditAreaName(e.target.value)}
+                        maxLength={50}
+                        className="flex-1 rounded-xl border border-orange-400 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none min-h-[40px]"
+                      />
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingAreaId(area.id);
-                          setEditAreaName(area.name);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                        onClick={() => handleSaveAreaRename(area.id)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white min-h-[40px]"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                        <span>Ubah Nama</span>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Simpan</span>
                       </button>
-
-                      {areas.length > 1 &&
-                        (confirmDeleteAreaId === area.id ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await deleteArea(area.id);
-                              setConfirmDeleteAreaId(null);
-                            }}
-                            className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white min-h-[36px]"
-                          >
-                            Hapus
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteAreaId(area.id)}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                            aria-label={`Hapus ${area.name}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        ))}
+                      <button
+                        type="button"
+                        onClick={() => setEditingAreaId(null)}
+                        className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 min-h-[40px]"
+                      >
+                        Batal
+                      </button>
                     </div>
-                  </>
+                  ) : (
+                    <>
+                      <span className="text-sm font-bold text-slate-900 truncate">
+                        {area.name}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAreaId(area.id);
+                            setEditAreaName(area.name);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[36px]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Ubah Nama</span>
+                        </button>
+
+                        {areas.length > 1 &&
+                          (confirmDeleteAreaId === area.id ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteArea(area.id);
+                                setConfirmDeleteAreaId(null);
+                              }}
+                              className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white min-h-[36px]"
+                            >
+                              Hapus
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAreaId(area.id)}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              aria-label={`Hapus ${area.name}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Pengaturan Cepat Menu & Add-on (Tanpa Foto) */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.quickMenu
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('quickMenu')}
+          aria-expanded={openSections.quickMenu}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <SlidersHorizontal className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Pengaturan Cepat Menu &amp; Add-on (Tanpa Foto)
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Atur ketersediaan menu serta tampil/sembunyi menu &amp; add-on di link pelanggan.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+              {shownMenuCount}/{menuItems.length} link
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.quickMenu ? 'rotate-180 text-orange-600' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        {openSections.quickMenu && (
+          <div className="border-t border-slate-100">
+            <div className="border-b border-slate-100 bg-slate-50/60 px-5 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={quickMenuSearch}
+                  onChange={(e) => setQuickMenuSearch(e.target.value)}
+                  placeholder="Cari nama menu atau add-on..."
+                  className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs font-medium text-slate-900 focus:border-orange-500 focus:outline-none min-h-[38px]"
+                />
+              </div>
+
+              {menuCategories.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setQuickMenuCategory('ALL')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                      quickMenuCategory === 'ALL'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Semua ({menuItems.length})
+                  </button>
+                  {menuCategories.map((cat) => {
+                    const count = menuItems.filter(
+                      (m) => resolveMenuCategory(m, menuCategories) === cat
+                    ).length;
+                    if (count === 0) return null;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setQuickMenuCategory(cat)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                          quickMenuCategory === cat
+                            ? 'bg-orange-600 text-white'
+                            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cat} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {filteredQuickMenus.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                Tidak ada menu yang cocok dengan filter ini.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredQuickMenus.map((menu) => {
+                  const category = resolveMenuCategory(menu, menuCategories);
+                  const shownInLink = menu.showInCustomerLink !== false;
+                  const isBusy = updatingMenuId === menu.id;
+                  const addons = menu.addons || [];
+
+                  return (
+                    <div
+                      key={menu.id}
+                      className={`px-5 py-3.5 space-y-2.5 transition-colors ${
+                        !menu.isActive ? 'bg-slate-50/70' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-slate-900">
+                              {menu.name}
+                            </p>
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              {category}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-orange-600 tabular-nums">
+                              {formatRp(menu.basePrice)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleMenuActive(menu)}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition-colors min-h-[36px] disabled:opacity-60 ${
+                              menu.isActive
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                menu.isActive ? 'bg-emerald-500' : 'bg-rose-500'
+                              }`}
+                            />
+                            <span>{menu.isActive ? 'Tersedia' : 'Habis'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleMenuLink(menu)}
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition-colors min-h-[36px] disabled:opacity-60 ${
+                              shownInLink
+                                ? 'border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100'
+                                : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {shownInLink ? (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>Tampil di Link</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span>Sembunyi di Link</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {addons.length > 0 && (
+                        <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2 space-y-1.5">
+                          <p className="text-[11px] font-bold text-slate-500">
+                            Add-on di Link Pelanggan ({addons.filter((a) => a.showInCustomerLink !== false).length}/{addons.length} tampil):
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {addons.map((addon) => {
+                              const addonShown = addon.showInCustomerLink !== false;
+                              return (
+                                <button
+                                  key={addon.id}
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleToggleAddonLink(menu, addon)}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold border transition-colors min-h-[32px] disabled:opacity-60 ${
+                                    addonShown
+                                      ? 'border-emerald-200 bg-white text-slate-800 hover:bg-emerald-50'
+                                      : 'border-slate-200 bg-slate-100 text-slate-400 line-through hover:bg-slate-200'
+                                  }`}
+                                  title={
+                                    addonShown
+                                      ? 'Klik untuk sembunyikan add-on ini di link pelanggan'
+                                      : 'Klik untuk tampilkan add-on ini di link pelanggan'
+                                  }
+                                >
+                                  {addonShown ? (
+                                    <Eye className="h-3 w-3 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <EyeOff className="h-3 w-3 text-slate-400 shrink-0" />
+                                  )}
+                                  <span>{addon.name}</span>
+                                  {addon.price > 0 && (
+                                    <span className="font-mono text-[10px] opacity-75">
+                                      +{formatRp(addon.price)}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Logo & Nama Aplikasi */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.branding
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('branding')}
+          aria-expanded={openSections.branding}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <Store className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Logo &amp; Nama Aplikasi
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Ganti logo dan nama toko MputPos dari album foto di HP Anda.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 max-w-[120px] truncate">
+              {storeName || 'MputPos'}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.branding ? 'rotate-180 text-orange-600' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        {openSections.branding && (
+          <div className="border-t border-slate-100 p-5 space-y-4">
+            <div className="flex items-center gap-4">
+              <FoodImage
+                src={logoUrl}
+                alt="Logo MputPos"
+                className="h-16 w-16 shrink-0 rounded-2xl border border-slate-200"
+              />
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[40px]">
+                  <Camera className="h-4 w-4" />
+                  <span>Pilih Logo dari Album</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePickLogo}
+                    className="hidden"
+                  />
+                </label>
+
+                {logoUrl !== DEFAULT_LOGO_URL && (
+                  <button
+                    type="button"
+                    onClick={handleResetLogo}
+                    disabled={savingBrand}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset</span>
+                  </button>
                 )}
               </div>
-            ))}
+            </div>
+
+            <form onSubmit={handleSaveBrandName} className="space-y-2.5 pt-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Nama Aplikasi / Usaha
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={storeName}
+                  onChange={(e) => setStoreName(e.target.value)}
+                  maxLength={80}
+                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-bold text-slate-900 focus:border-orange-500 focus:bg-white focus:outline-none min-h-[42px]"
+                />
+                <button
+                  type="submit"
+                  disabled={savingBrand}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 min-h-[42px]"
+                >
+                  Simpan
+                </button>
+              </div>
+              {brandSavedMsg && (
+                <p className="text-xs font-semibold text-emerald-600">
+                  {brandSavedMsg}
+                </p>
+              )}
+            </form>
           </div>
-        </section>
-      </div>
+        )}
+      </section>
+
+      {/* 5. Notifikasi Pesanan Link Pelanggan (Popup HP & Suara) */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.notifications
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('notifications')}
+          aria-expanded={openSections.notifications}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <BellRing className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Notifikasi Popup HP &amp; Suara
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Munculkan popup di layar HP saat ada pesanan baru dari link pelanggan.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`rounded-lg px-2 py-0.5 text-[11px] font-bold shrink-0 ${notifBadgeClass}`}
+            >
+              {notifBadgeLabel}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.notifications ? 'rotate-180 text-orange-600' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        {openSections.notifications && (
+          <div className="border-t border-slate-100 p-5 space-y-3.5">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[40px]"
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                <span>
+                  {notifStatus === 'granted'
+                    ? 'Periksa Izin Popup'
+                    : 'Aktifkan Popup HP'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTestNotification}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px]"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-orange-600" />
+                <span>Tes Popup</span>
+              </button>
+            </div>
+
+            {notifFeedback && (
+              <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-700">
+                {notifFeedback}
+              </p>
+            )}
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Popup muncul selama aplikasi/PWA terbuka atau berjalan di latar belakang HP. Semua pesanan link pelanggan juga otomatis masuk ke ikon <strong>Lonceng</strong> di bagian atas aplikasi.
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* 6. Aplikasi & Akun Sinkronisasi */}
+      <section
+        className={`rounded-2xl border bg-white overflow-hidden transition-colors ${
+          openSections.appAccount
+            ? 'border-orange-300 ring-1 ring-orange-100'
+            : 'border-slate-200/90'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSection('appAccount')}
+          aria-expanded={openSections.appAccount}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/70 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600">
+              <Smartphone className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Aplikasi &amp; Akun Sinkronisasi
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Kelola pemasangan aplikasi HP &amp; akun penyimpanan cloud Anda.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+              Sinkron
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                openSections.appAccount ? 'rotate-180 text-orange-600' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        {openSections.appAccount && (
+          <div className="border-t border-slate-100 p-5 space-y-4">
+            <PWAInstallCard variant="settings" />
+
+            {user && (
+              <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
+                <div className="flex items-center gap-3">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Akun'}
+                      referrerPolicy="no-referrer"
+                      className="h-10 w-10 rounded-full border border-slate-200 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100 text-sm font-bold text-orange-700">
+                      {(user.displayName || user.email || 'M')[0].toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {user.displayName || 'Penjual MputPos'}
+                    </p>
+                    <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                  </div>
+                  <Cloud className="h-4 w-4 text-emerald-600 shrink-0" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50/70 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors min-h-[42px]"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Keluar dari Akun</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

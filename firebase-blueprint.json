@@ -37,6 +37,14 @@
         "stockSeuhah": {
           "type": "number"
         },
+        "tahuPongPackPrice": {
+          "type": "number",
+          "description": "Custom purchase price per pack of Tahu Pong (default 5000)."
+        },
+        "tahuPongPackQty": {
+          "type": "number",
+          "description": "Custom quantity of Tahu Pong pieces per pack (default 12)."
+        },
         "publicWebUrl": {
           "type": "string",
           "maxLength": 300
@@ -283,6 +291,11 @@
         },
         "isPaid": {
           "type": "boolean"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash", "qris", "transfer"],
+          "description": "Payment method selected when marking order as paid."
         },
         "isProcessed": {
           "type": "boolean"

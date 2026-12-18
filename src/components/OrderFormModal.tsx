@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Banknote,
   Check,
+  Landmark,
   Minus,
   Plus,
+  QrCode,
   Trash2,
   X,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import type { MenuItem, Order, OrderItem } from '../types/mputpos';
+import type { MenuItem, Order, OrderItem, PaymentMethod } from '../types/mputpos';
 import {
   createSafeId,
   formatRp,
@@ -43,6 +46,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   const [areaId, setAreaId] = useState('');
   const [notes, setNotes] = useState('');
   const [isPaid, setIsPaid] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [isProcessed, setIsProcessed] = useState(false);
   const [items, setItems] = useState<OrderItem[]>([]);
 
@@ -67,6 +71,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       setAreaId(editingOrder.areaId || areas[0]?.id || '');
       setNotes(editingOrder.notes || '');
       setIsPaid(editingOrder.isPaid);
+      setPaymentMethod(editingOrder.paymentMethod || 'cash');
       setIsProcessed(Boolean(editingOrder.isProcessed));
       setItems(editingOrder.items.map((it) => ({ ...it })));
     } else {
@@ -75,6 +80,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
       setAreaId(areas[0]?.id || '');
       setNotes('');
       setIsPaid(false);
+      setPaymentMethod('cash');
       setIsProcessed(false);
       setItems([]);
     }
@@ -273,6 +279,7 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
         items,
         notes: notes.trim(),
         isPaid,
+        ...(isPaid ? { paymentMethod } : {}),
       };
       if (editingOrder) {
         await updateOrder(editingOrder.id, payload);
@@ -487,122 +494,148 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
               ))}
             </div>
 
-            {/* Inline Option Picker when choosing Tahu Walik / Tahu Kocek */}
+            {/* Front Overlay Option Picker when choosing menu with variants or add-ons */}
             {configuringMenu && (
-              <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">
-                      Atur Pilihan: {configuringMenu.name}
-                    </h4>
-                    <p className="text-xs text-slate-500">
-                      Harga dasar {formatRp(configuringMenu.basePrice)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setConfiguringMenu(null)}
-                    className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-white"
-                  >
-                    Batal
-                  </button>
-                </div>
-
-                {configuringMenu.variants.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                      Pilihan
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {configuringMenu.variants.map((v, idx) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => setSelectedVariantIdx(idx)}
-                          className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
-                            selectedVariantIdx === idx
-                              ? 'bg-orange-600 text-white'
-                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {v.name}
-                          {v.priceDelta !== 0 &&
-                            ` (${v.priceDelta > 0 ? '+' : ''}${formatRp(v.priceDelta)})`}
-                        </button>
-                      ))}
+              <div
+                className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-[2px] p-0 sm:p-4"
+                onClick={() => setConfiguringMenu(null)}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Atur Pilihan ${configuringMenu.name}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-orange-200 bg-white p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+                >
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-orange-600">
+                        Pilih Tambahan / Opsi
+                      </p>
+                      <h4 className="font-display text-base font-extrabold text-slate-900 truncate mt-0.5">
+                        {configuringMenu.name}
+                      </h4>
+                      <p className="font-mono text-xs font-semibold text-slate-500 mt-0.5">
+                        Harga dasar {formatRp(configuringMenu.basePrice)}
+                      </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setConfiguringMenu(null)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      aria-label="Tutup pilihan"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
-                )}
 
-                {configuringMenu.addons.length > 0 && (
-                  <div>
-                    <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                      Tambahan (opsional)
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {configuringMenu.addons.map((addon) => {
-                        const checked = selectedAddonIds.includes(addon.id);
-                        return (
+                  {configuringMenu.variants.length > 0 && (
+                    <div>
+                      <p className="text-xs font-bold text-slate-700 mb-2">
+                        Pilihan
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {configuringMenu.variants.map((v, idx) => (
                           <button
-                            key={addon.id}
+                            key={v.id}
                             type="button"
-                            onClick={() =>
-                              setSelectedAddonIds((prev) =>
-                                checked
-                                  ? prev.filter((id) => id !== addon.id)
-                                  : [...prev, addon.id]
-                              )
-                            }
-                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
-                              checked
-                                ? 'bg-slate-900 text-white'
-                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            onClick={() => setSelectedVariantIdx(idx)}
+                            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[42px] ${
+                              selectedVariantIdx === idx
+                                ? 'bg-orange-600 text-white shadow-xs'
+                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
-                            {checked && <Check className="h-3.5 w-3.5" />}
-                            <span>{addon.name}</span>
-                            {addon.price > 0 && (
-                              <span className="font-mono opacity-80">
-                                +{formatRp(addon.price)}
-                              </span>
-                            )}
+                            {v.name}
+                            {v.priceDelta !== 0 &&
+                              ` (${v.priceDelta > 0 ? '+' : ''}${formatRp(v.priceDelta)})`}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
+                  {configuringMenu.addons.length > 0 && (
+                    <div>
+                      <p className="text-xs font-bold text-slate-700 mb-2">
+                        Tambahan / Add-on (opsional)
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {configuringMenu.addons.map((addon) => {
+                          const checked = selectedAddonIds.includes(addon.id);
+                          return (
+                            <button
+                              key={addon.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedAddonIds((prev) =>
+                                  checked
+                                    ? prev.filter((id) => id !== addon.id)
+                                    : [...prev, addon.id]
+                                )
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[42px] ${
+                                checked
+                                  ? 'bg-slate-900 text-white'
+                                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {checked && <Check className="h-3.5 w-3.5" />}
+                              <span>{addon.name}</span>
+                              {addon.price > 0 && (
+                                <span className="font-mono opacity-80">
+                                  +{formatRp(addon.price)}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                    <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs hover:bg-slate-100"
+                        aria-label="Kurangi"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <span className="w-7 text-center font-mono text-sm font-bold text-slate-900 tabular-nums">
+                        {pickerQty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPickerQty((q) => q + 1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs hover:bg-slate-100"
+                        aria-label="Tambah"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => setPickerQty((q) => Math.max(1, q - 1))}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                      aria-label="Kurangi"
+                      onClick={handleConfirmConfiguredMenu}
+                      className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
                     >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <span className="w-7 text-center font-mono text-sm font-bold text-slate-900 tabular-nums">
-                      {pickerQty}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPickerQty((q) => q + 1)}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
-                      aria-label="Tambah"
-                    >
-                      <Plus className="h-4 w-4" />
+                      Tambahkan ·{' '}
+                      {formatRp(
+                        Math.max(
+                          0,
+                          configuringMenu.basePrice +
+                            (configuringMenu.variants?.[selectedVariantIdx]
+                              ?.priceDelta || 0) +
+                            configuringMenu.addons
+                              .filter((a) => selectedAddonIds.includes(a.id))
+                              .reduce((s, a) => s + a.price, 0)
+                        ) * pickerQty
+                      )}
                     </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleConfirmConfiguredMenu}
-                    className="flex-1 rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[44px]"
-                  >
-                    Tambahkan ke Pesanan
-                  </button>
                 </div>
               </div>
             )}
@@ -739,6 +772,40 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
                   Sudah Bayar
                 </button>
               </div>
+
+              {isPaid && (
+                <div className="mt-2.5 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-500">
+                    Metode Pembayaran
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'cash', label: 'Cash', Icon: Banknote },
+                        { id: 'qris', label: 'QRIS', Icon: QrCode },
+                        { id: 'transfer', label: 'Transfer', Icon: Landmark },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = paymentMethod === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setPaymentMethod(id)}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold transition-colors min-h-[40px] ${
+                            active
+                              ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {editingOrder && (

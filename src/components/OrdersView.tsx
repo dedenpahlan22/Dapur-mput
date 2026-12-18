@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Banknote,
+  Check,
   CheckCircle2,
   ChefHat,
   ChevronDown,
@@ -11,16 +13,18 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Landmark,
   Link2,
   MapPin,
   Pencil,
   Plus,
+  QrCode,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import type { Order } from '../types/mputpos';
+import type { Order, PaymentMethod } from '../types/mputpos';
 import {
   buildWhatsAppSummary,
   exportSheetToCSV,
@@ -52,6 +56,7 @@ export const OrdersView: React.FC = () => {
   const [sheetScope, setSheetScope] = useState<'active' | 'all'>('active');
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<'all' | PaymentMethod>('all');
   const [processFilter, setProcessFilter] = useState<'all' | 'unprocessed' | 'processed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showControls, setShowControls] = useState<boolean>(() => {
@@ -101,6 +106,10 @@ export const OrdersView: React.FC = () => {
   // Inline delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  // Payment method picker modal
+  const [paymentModalOrder, setPaymentModalOrder] = useState<Order | null>(null);
+  const [updatingPayment, setUpdatingPayment] = useState(false);
+
   const activeSheet = useMemo(
     () => sheets.find((s) => s.id === activeSheetId) || sheets[0] || null,
     [sheets, activeSheetId]
@@ -142,6 +151,9 @@ export const OrdersView: React.FC = () => {
     return sheetOrders.filter((o) => {
       if (selectedAreaId !== 'ALL' && o.areaId !== selectedAreaId) return false;
       if (paymentFilter === 'paid' && !o.isPaid) return false;
+      if (paymentFilter === 'paid' && paymentMethodFilter !== 'all' && o.paymentMethod !== paymentMethodFilter) {
+        return false;
+      }
       if (paymentFilter === 'unpaid' && o.isPaid) return false;
       const isProc = Boolean(o.isProcessed);
       if (processFilter === 'processed' && !isProc) return false;
@@ -156,7 +168,7 @@ export const OrdersView: React.FC = () => {
       }
       return true;
     });
-  }, [sheetOrders, selectedAreaId, paymentFilter, processFilter, searchQuery]);
+  }, [sheetOrders, selectedAreaId, paymentFilter, paymentMethodFilter, processFilter, searchQuery]);
 
   const sheetStats = useMemo(() => {
     const target = filteredOrders;
@@ -261,8 +273,32 @@ export const OrdersView: React.FC = () => {
     (sheetScope === 'all' ? 1 : 0) +
     (selectedAreaId !== 'ALL' ? 1 : 0) +
     (paymentFilter !== 'all' ? 1 : 0) +
+    (paymentFilter === 'paid' && paymentMethodFilter !== 'all' ? 1 : 0) +
     (processFilter !== 'all' ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0);
+
+  const handleSelectOrderPayment = async (
+    isPaid: boolean,
+    method?: PaymentMethod
+  ) => {
+    if (!paymentModalOrder || updatingPayment) return;
+    setUpdatingPayment(true);
+    try {
+      await toggleOrderPaid(paymentModalOrder.id, isPaid, method);
+      setPaymentModalOrder(null);
+    } catch {
+      // handled by StoreContext
+    } finally {
+      setUpdatingPayment(false);
+    }
+  };
+
+  const formatPaymentMethodLabel = (method?: PaymentMethod) => {
+    if (method === 'cash') return 'Cash';
+    if (method === 'qris') return 'QRIS';
+    if (method === 'transfer') return 'Transfer';
+    return '';
+  };
 
   return (
     <div className="space-y-4">
@@ -427,7 +463,10 @@ export const OrdersView: React.FC = () => {
             <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setPaymentFilter('all')}
+                onClick={() => {
+                  setPaymentFilter('all');
+                  setPaymentMethodFilter('all');
+                }}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
                   paymentFilter === 'all'
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -438,7 +477,10 @@ export const OrdersView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setPaymentFilter('unpaid')}
+                onClick={() => {
+                  setPaymentFilter('unpaid');
+                  setPaymentMethodFilter('all');
+                }}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
                   paymentFilter === 'unpaid'
                     ? 'bg-white text-rose-700 shadow-xs'
@@ -498,6 +540,35 @@ export const OrdersView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {paymentFilter === 'paid' && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] font-semibold text-slate-400 pr-1">
+              Metode:
+            </span>
+            {(
+              [
+                { id: 'all', label: 'Semua Metode' },
+                { id: 'cash', label: 'Cash' },
+                { id: 'qris', label: 'QRIS' },
+                { id: 'transfer', label: 'Transfer' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPaymentMethodFilter(opt.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors min-h-[32px] ${
+                  paymentMethodFilter === opt.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Area Filter Buttons */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -656,20 +727,23 @@ export const OrdersView: React.FC = () => {
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        toggleOrderPaid(order.id, !order.isPaid).catch(() => {});
-                      }}
+                      onClick={() => setPaymentModalOrder(order)}
                       className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[36px] ${
                         order.isPaid
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
                           : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                       }`}
-                      title="Ketuk untuk ubah status bayar"
+                      title="Ketuk untuk pilih metode pembayaran atau ubah status bayar"
                     >
                       {order.isPaid ? (
                         <>
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>Sudah Bayar</span>
+                          <span>
+                            Sudah Bayar
+                            {order.paymentMethod
+                              ? ` · ${formatPaymentMethodLabel(order.paymentMethod)}`
+                              : ''}
+                          </span>
                         </>
                       ) : (
                         <>
@@ -1087,6 +1161,124 @@ export const OrdersView: React.FC = () => {
                 <Copy className="h-5 w-5 text-orange-600 shrink-0" />
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Method Selection Modal */}
+      {paymentModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => !updatingPayment && setPaymentModalOrder(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pilih Metode Pembayaran"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-1 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-lg font-bold text-slate-900">
+                  Pilih Metode Pembayaran
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 truncate">
+                  {paymentModalOrder.customerName} ·{' '}
+                  <strong className="font-mono text-slate-800">
+                    {formatRp(paymentModalOrder.totalAmount)}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={updatingPayment}
+                onClick={() => setPaymentModalOrder(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100"
+                aria-label="Tutup"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {(
+                [
+                  {
+                    id: 'cash',
+                    label: 'Cash',
+                    desc: 'Pembayaran tunai langsung',
+                    Icon: Banknote,
+                    accent: 'text-emerald-700 bg-emerald-50',
+                  },
+                  {
+                    id: 'qris',
+                    label: 'QRIS',
+                    desc: 'Pembayaran via scan QRIS',
+                    Icon: QrCode,
+                    accent: 'text-sky-700 bg-sky-50',
+                  },
+                  {
+                    id: 'transfer',
+                    label: 'Transfer',
+                    desc: 'Transfer rekening bank (BCA)',
+                    Icon: Landmark,
+                    accent: 'text-indigo-700 bg-indigo-50',
+                  },
+                ] as const
+              ).map(({ id, label, desc, Icon, accent }) => {
+                const isSelected =
+                  paymentModalOrder.isPaid &&
+                  paymentModalOrder.paymentMethod === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={updatingPayment}
+                    onClick={() => handleSelectOrderPayment(true, id)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all active:scale-[0.99] disabled:opacity-60 min-h-[60px] ${
+                      isSelected
+                        ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-200'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${accent}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {label}
+                        </p>
+                        <p className="text-xs text-slate-500">{desc}</p>
+                      </div>
+                    </div>
+                    {isSelected && (
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-white shrink-0">
+                        <Check className="h-4 w-4" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {paymentModalOrder.isPaid && (
+              <div className="border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={updatingPayment}
+                  onClick={() => handleSelectOrderPayment(false)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-60 min-h-[42px]"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>Ubah ke Belum Bayar</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

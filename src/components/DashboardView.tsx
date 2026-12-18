@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Banknote,
+  Clock,
+  Landmark,
+  QrCode,
   Receipt,
   TrendingDown,
   TrendingUp,
@@ -74,6 +78,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       orderCount: scopedOrders.length,
     };
   }, [scopedOrders, scopedExpenses, scopedOpExpenses]);
+
+  const paymentBreakdown = useMemo(() => {
+    let cashAmount = 0;
+    let cashCount = 0;
+    let qrisAmount = 0;
+    let qrisCount = 0;
+    let transferAmount = 0;
+    let transferCount = 0;
+    let unspecifiedAmount = 0;
+    let unspecifiedCount = 0;
+    let unpaidAmount = 0;
+    let unpaidCount = 0;
+
+    for (const o of scopedOrders) {
+      if (!o.isPaid) {
+        unpaidAmount += o.totalAmount;
+        unpaidCount += 1;
+        continue;
+      }
+      if (o.paymentMethod === 'cash') {
+        cashAmount += o.totalAmount;
+        cashCount += 1;
+      } else if (o.paymentMethod === 'qris') {
+        qrisAmount += o.totalAmount;
+        qrisCount += 1;
+      } else if (o.paymentMethod === 'transfer') {
+        transferAmount += o.totalAmount;
+        transferCount += 1;
+      } else {
+        unspecifiedAmount += o.totalAmount;
+        unspecifiedCount += 1;
+      }
+    }
+
+    return {
+      cash: { amount: cashAmount, count: cashCount },
+      qris: { amount: qrisAmount, count: qrisCount },
+      transfer: { amount: transferAmount, count: transferCount },
+      unspecified: { amount: unspecifiedAmount, count: unspecifiedCount },
+      unpaid: { amount: unpaidAmount, count: unpaidCount },
+    };
+  }, [scopedOrders]);
 
   const menuPrepSummary = useMemo(
     () => buildMenuPrepSummary(scopedOrders),
@@ -233,6 +279,118 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Rincian Metode Pembayaran (Cash, QRIS, Transfer) */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+        <div className="border-b border-slate-100 px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Rincian Metode Pembayaran
+            </h2>
+            <p className="text-xs text-slate-500">
+              Total pemasukan lunas per metode pembayaran ({scope === 'all' ? 'semua sheet' : activeSheet?.name || 'sheet aktif'})
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-bold text-emerald-700 tabular-nums">
+              Total Lunas: {formatRp(financial.paidRevenue)}
+            </span>
+            {paymentBreakdown.unpaid.count > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 font-bold text-rose-700 tabular-nums">
+                <Clock className="h-3 w-3" />
+                Belum Bayar ({paymentBreakdown.unpaid.count}):{' '}
+                {formatRp(paymentBreakdown.unpaid.amount)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+          {(
+            [
+              {
+                key: 'cash',
+                label: 'Cash (Tunai)',
+                data: paymentBreakdown.cash,
+                Icon: Banknote,
+                iconClass: 'bg-emerald-50 text-emerald-700',
+                barClass: 'bg-emerald-500',
+                textClass: 'text-emerald-700',
+              },
+              {
+                key: 'qris',
+                label: 'QRIS',
+                data: paymentBreakdown.qris,
+                Icon: QrCode,
+                iconClass: 'bg-sky-50 text-sky-700',
+                barClass: 'bg-sky-500',
+                textClass: 'text-sky-700',
+              },
+              {
+                key: 'transfer',
+                label: 'Transfer Bank',
+                data: paymentBreakdown.transfer,
+                Icon: Landmark,
+                iconClass: 'bg-indigo-50 text-indigo-700',
+                barClass: 'bg-indigo-500',
+                textClass: 'text-indigo-700',
+              },
+            ] as const
+          ).map(({ key, label, data, Icon, iconClass, barClass, textClass }) => {
+            const pct =
+              financial.paidRevenue > 0
+                ? Math.round((data.amount / financial.paidRevenue) * 100)
+                : 0;
+            return (
+              <div key={key} className="p-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconClass}`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">{label}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {data.count} pesanan
+                      </p>
+                    </div>
+                  </div>
+                  <span className={`font-mono text-xs font-bold ${textClass} tabular-nums`}>
+                    {pct}%
+                  </span>
+                </div>
+
+                <p className="font-mono text-xl font-extrabold text-slate-900 tabular-nums">
+                  {formatRp(data.amount)}
+                </p>
+
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className={`h-full rounded-full ${barClass} transition-all duration-300`}
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {paymentBreakdown.unspecified.count > 0 && (
+          <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span>
+              Pesanan lunas sebelumnya (belum pilih metode):{' '}
+              <strong className="text-slate-800">
+                {paymentBreakdown.unspecified.count} pesanan
+              </strong>
+            </span>
+            <span className="font-mono font-bold text-slate-800 tabular-nums">
+              {formatRp(paymentBreakdown.unspecified.amount)}
+            </span>
+          </div>
+        )}
+      </section>
 
       {/* Interactive Charts & Diagrams */}
       <DashboardCharts

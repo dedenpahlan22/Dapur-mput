@@ -52,6 +52,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'storeName', 'logoUrl', 'ownerName', 'ownerEmail',
           'stockAci', 'stockWalik', 'stockSeuhah',
+          'tahuPongPackPrice', 'tahuPongPackQty',
           'publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'publicOrderAreaId',
           'menuCategories',
           'createdAt', 'updatedAt'
@@ -66,6 +67,8 @@ service cloud.firestore {
         && (!('stockAci' in data) || (data.stockAci is number && data.stockAci >= 0 && data.stockAci <= 1000000))
         && (!('stockWalik' in data) || (data.stockWalik is number && data.stockWalik >= 0 && data.stockWalik <= 1000000))
         && (!('stockSeuhah' in data) || (data.stockSeuhah is number && data.stockSeuhah >= 0 && data.stockSeuhah <= 1000000))
+        && (!('tahuPongPackPrice' in data) || (data.tahuPongPackPrice is number && data.tahuPongPackPrice >= 0 && data.tahuPongPackPrice <= 10000000))
+        && (!('tahuPongPackQty' in data) || (data.tahuPongPackQty is number && data.tahuPongPackQty >= 1 && data.tahuPongPackQty <= 10000))
         && (!('publicWebUrl' in data) || (data.publicWebUrl is string && data.publicWebUrl.size() <= 300))
         && (!('publicOrderEnabled' in data) || data.publicOrderEnabled is bool)
         && (!('publicOrderSheetId' in data) || (data.publicOrderSheetId is string && data.publicOrderSheetId.size() <= 128))
@@ -138,7 +141,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'sheetId', 'areaId', 'areaName', 'customerName', 'customerPhone',
-          'items', 'notes', 'isPaid', 'isProcessed',
+          'items', 'notes', 'isPaid', 'paymentMethod', 'isProcessed',
           'deductedAci', 'deductedWalik', 'deductedSeuhah', 'deductedMenuStocks',
           'source', 'totalAmount', 'createdAt', 'updatedAt'
         ])
@@ -154,6 +157,7 @@ service cloud.firestore {
         && data.items[0] is map
         && data.notes is string && data.notes.size() <= 500
         && data.isPaid is bool
+        && (!('paymentMethod' in data) || data.paymentMethod in ['cash', 'qris', 'transfer'])
         && (!('isProcessed' in data) || data.isProcessed is bool)
         && (!('deductedAci' in data) || (data.deductedAci is number && data.deductedAci >= 0 && data.deductedAci <= 100000))
         && (!('deductedWalik' in data) || (data.deductedWalik is number && data.deductedWalik >= 0 && data.deductedWalik <= 100000))
@@ -248,6 +252,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'logoUrl', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerEmail', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['stockAci', 'stockWalik', 'stockSeuhah', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['tahuPongPackPrice', 'tahuPongPackQty', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['publicWebUrl', 'publicOrderEnabled', 'publicOrderSheetId', 'publicOrderAreaId', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['publicOrderEnabled', 'updatedAt']) ||
@@ -331,6 +336,11 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['showInCustomerLink', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['addons', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'showInCustomerLink', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'addons', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['showInCustomerLink', 'addons', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'showInCustomerLink', 'addons', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(menuItemId) && isOwner(userId) && userStoreExists(userId);
@@ -358,12 +368,16 @@ service cloud.firestore {
           && (incoming().areaId == existing().areaId || areaExists(userId, incoming().areaId))
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['isPaid', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPaid', 'paymentMethod', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isProcessed', 'deductedAci', 'deductedWalik', 'deductedSeuhah', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isProcessed', 'deductedAci', 'deductedWalik', 'deductedSeuhah', 'deductedMenuStocks', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['isProcessed', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['areaName', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'totalAmount', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'isProcessed', 'totalAmount', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'paymentMethod', 'totalAmount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'isProcessed', 'totalAmount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sheetId', 'areaId', 'areaName', 'customerName', 'items', 'notes', 'isPaid', 'paymentMethod', 'isProcessed', 'totalAmount', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(orderId) && isOwner(userId) && userStoreExists(userId);
       }

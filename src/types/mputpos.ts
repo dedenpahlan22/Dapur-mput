@@ -38,6 +38,7 @@ export interface MenuAddon {
   tahuAci?: number;
   tahuWalik?: number;
   tahuSeuhah?: number;
+  showInCustomerLink?: boolean;
 }
 
 export interface UserStore {
@@ -50,6 +51,8 @@ export interface UserStore {
   stockAci?: number;
   stockWalik?: number;
   stockSeuhah?: number;
+  tahuPongPackPrice?: number;
+  tahuPongPackQty?: number;
   publicWebUrl?: string;
   publicOrderEnabled?: boolean;
   publicOrderSheetId?: string;
@@ -113,6 +116,8 @@ export interface OrderItem {
   subtotal: number;
 }
 
+export type PaymentMethod = 'cash' | 'qris' | 'transfer';
+
 export interface Order {
   id: string;
   ownerId: string;
@@ -124,6 +129,7 @@ export interface Order {
   items: OrderItem[];
   notes: string;
   isPaid: boolean;
+  paymentMethod?: PaymentMethod;
   isProcessed?: boolean;
   deductedAci?: number;
   deductedWalik?: number;
@@ -166,6 +172,10 @@ export interface IncomingOrderNotification {
   totalAmount: number;
   itemSummary: string;
   createdAtMs: number;
+}
+
+export interface BellOrderNotification extends IncomingOrderNotification {
+  isRead: boolean;
 }
 
 export interface PublicOrderSubmission {

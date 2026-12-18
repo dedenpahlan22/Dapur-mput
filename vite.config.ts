@@ -76,6 +76,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/__/, /^\/api/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],

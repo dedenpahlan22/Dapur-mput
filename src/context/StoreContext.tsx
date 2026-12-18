@@ -48,6 +48,7 @@ import {
 import {
   BLUEPRINT_LIMITS,
   type Area,
+  type BellOrderNotification,
   type Expense,
   type IncomingOrderNotification,
   type MenuAddon,
@@ -57,6 +58,7 @@ import {
   type OperationalExpenseCategory,
   type Order,
   type OrderItem,
+  type PaymentMethod,
   type PublicOrderSubmission,
   type Sheet,
   type UserStore,
@@ -76,6 +78,158 @@ import {
   type TahuUsage,
 } from '../utils/tahuStock';
 
+interface CapacitorLocalNotificationsPlugin {
+  checkPermissions?: () => Promise<{ display?: string }>;
+  requestPermissions?: () => Promise<{ display?: string }>;
+  createChannel?: (channel: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    visibility?: number;
+    vibration?: boolean;
+  }) => Promise<void>;
+  schedule?: (options: {
+    notifications: {
+      id: number;
+      title: string;
+      body: string;
+      channelId?: string;
+      schedule?: { at: Date };
+      extra?: Record<string, unknown>;
+    }[];
+  }) => Promise<void>;
+}
+
+function getCapacitorLocalNotifications(): CapacitorLocalNotificationsPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        Plugins?: { LocalNotifications?: CapacitorLocalNotificationsPlugin };
+      };
+    }
+  ).Capacitor;
+  if (!cap?.Plugins?.LocalNotifications) return null;
+  if (typeof cap.isNativePlatform === 'function' && !cap.isNativePlatform()) {
+    return null;
+  }
+  return cap.Plugins.LocalNotifications;
+}
+
+function playOrderChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [587.33, 880, 1046.5];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.3);
+    });
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 1000);
+  } catch {
+    // Ignore audio playback block before user interaction
+  }
+}
+
+async function triggerDevicePopupNotification(
+  title: string,
+  body: string,
+  tag: string,
+  extraData?: Record<string, unknown>
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  // 1. Native Android APK via Capacitor LocalNotifications
+  const nativeNotif = getCapacitorLocalNotifications();
+  if (nativeNotif?.schedule) {
+    try {
+      const perm = await nativeNotif.checkPermissions?.();
+      if (perm?.display !== 'granted') {
+        await nativeNotif.requestPermissions?.();
+      }
+      await nativeNotif.createChannel?.({
+        id: 'mputpos_orders',
+        name: 'Pesanan Masuk',
+        description: 'Notifikasi pesanan baru dari link pelanggan MputPos',
+        importance: 5,
+        visibility: 1,
+        vibration: true,
+      });
+      await nativeNotif.schedule({
+        notifications: [
+          {
+            id: Math.floor((Date.now() % 2000000000) + Math.random() * 1000),
+            title,
+            body,
+            channelId: 'mputpos_orders',
+            schedule: { at: new Date(Date.now() + 120) },
+            extra: extraData,
+          },
+        ],
+      });
+      return;
+    } catch {
+      // Fallback to Web Notification below
+    }
+  }
+
+  // 2. Web / PWA Service Worker Notification
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') {
+      return;
+    }
+    const notifOptions: NotificationOptions & {
+      renotify?: boolean;
+      vibrate?: number[];
+    } = {
+      body,
+      icon: './pwa-192x192.png',
+      badge: './pwa-192x192.png',
+      tag,
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [200, 100, 200],
+      data: { url: './?tab=orders', ...(extraData || {}) },
+    };
+
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 900)),
+        ]);
+        if (reg && 'showNotification' in reg) {
+          await reg.showNotification(title, notifOptions);
+          return;
+        }
+      } catch {
+        // Fallback to standard Notification
+      }
+    }
+    new Notification(title, notifOptions);
+  } catch {
+    // Ignore unsupported Notification contexts
+  }
+}
+
 function sanitizeMenuAddons(addons: MenuAddon[]): MenuAddon[] {
   return (addons || []).slice(0, BLUEPRINT_LIMITS.ADDONS_MAX).map((a) => {
     const clean: MenuAddon = {
@@ -92,6 +246,9 @@ function sanitizeMenuAddons(addons: MenuAddon[]): MenuAddon[] {
     if (typeof a.tahuSeuhah === 'number') {
       clean.tahuSeuhah = Math.min(1000, sanitizeNonNegNumber(a.tahuSeuhah));
     }
+    if (typeof a.showInCustomerLink === 'boolean') {
+      clean.showInCustomerLink = a.showInCustomerLink;
+    }
     return clean;
   });
 }
@@ -104,6 +261,7 @@ interface OrderInput {
   items: OrderItem[];
   notes: string;
   isPaid: boolean;
+  paymentMethod?: PaymentMethod;
   isProcessed?: boolean;
 }
 
@@ -169,6 +327,15 @@ interface StoreContextValue {
   incomingNotifications: IncomingOrderNotification[];
   dismissIncomingNotification: (id: string) => void;
   clearIncomingNotifications: () => void;
+  bellNotifications: BellOrderNotification[];
+  unreadBellCount: number;
+  markBellNotificationRead: (id: string) => void;
+  markAllBellNotificationsRead: () => void;
+  clearBellNotifications: () => void;
+  requestOrderNotificationPermission: () => Promise<
+    'granted' | 'denied' | 'default' | 'unsupported' | 'blocked_iframe'
+  >;
+  sendTestOrderNotification: () => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerEmailAccount: (
@@ -182,6 +349,10 @@ interface StoreContextValue {
   logout: () => Promise<void>;
   updateStoreBranding: (storeName: string, logoUrl: string) => Promise<void>;
   updateTahuStock: (stock: TahuUsage) => Promise<void>;
+  updateTahuPongPackConfig: (
+    pricePerPack: number,
+    pcsPerPack: number
+  ) => Promise<void>;
   batchUpdateMenuStocks: (
     updates: { menuItemId: string; stockQty: number }[]
   ) => Promise<void>;
@@ -208,6 +379,14 @@ interface StoreContextValue {
   deleteArea: (areaId: string) => Promise<void>;
   createMenuItem: (input: MenuItemInput) => Promise<void>;
   updateMenuItem: (menuItemId: string, input: MenuItemInput) => Promise<void>;
+  quickUpdateMenuVisibility: (
+    menuItemId: string,
+    patch: {
+      isActive?: boolean;
+      showInCustomerLink?: boolean;
+      addons?: MenuAddon[];
+    }
+  ) => Promise<void>;
   toggleMenuCustomerLink: (
     menuItemId: string,
     showInCustomerLink: boolean
@@ -216,7 +395,11 @@ interface StoreContextValue {
   seedMissingTahuMenus: () => Promise<number>;
   createOrder: (input: OrderInput) => Promise<void>;
   updateOrder: (orderId: string, input: OrderInput) => Promise<void>;
-  toggleOrderPaid: (orderId: string, isPaid: boolean) => Promise<void>;
+  toggleOrderPaid: (
+    orderId: string,
+    isPaid: boolean,
+    paymentMethod?: PaymentMethod
+  ) => Promise<void>;
   toggleOrderProcessed: (orderId: string, isProcessed: boolean) => Promise<void>;
   deleteOrder: (orderId: string) => Promise<void>;
   createExpense: (input: ExpenseInput) => Promise<void>;
@@ -263,6 +446,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [incomingNotifications, setIncomingNotifications] = useState<
     IncomingOrderNotification[]
   >([]);
+  const [bellNotifications, setBellNotifications] = useState<
+    BellOrderNotification[]
+  >([]);
 
   const importingRef = useRef<Set<string>>(new Set());
   const notifiedOrderIdsRef = useRef<Set<string>>(new Set());
@@ -271,6 +457,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const areasRef = useRef<Area[]>([]);
   const activeSheetIdRef = useRef<string>('');
   const lastSyncedStorefrontHashRef = useRef<string>('');
+  const currentUidRef = useRef<string>('');
 
   useEffect(() => {
     sheetsRef.current = sheets;
@@ -284,6 +471,70 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     activeSheetIdRef.current = activeSheetId;
   }, [activeSheetId]);
 
+  useEffect(() => {
+    const uid = user?.uid || '';
+    currentUidRef.current = uid;
+    if (!uid || typeof window === 'undefined') {
+      setBellNotifications([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`mputpos_bell_notifs_${uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as BellOrderNotification[];
+        if (Array.isArray(parsed)) {
+          setBellNotifications(parsed.slice(0, 30));
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setBellNotifications([]);
+  }, [user?.uid]);
+
+  const persistBellList = useCallback((list: BellOrderNotification[]) => {
+    const uid = currentUidRef.current;
+    if (!uid || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        `mputpos_bell_notifs_${uid}`,
+        JSON.stringify(list.slice(0, 30))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const unreadBellCount = useMemo(
+    () => bellNotifications.filter((n) => !n.isRead).length,
+    [bellNotifications]
+  );
+
+  const markBellNotificationRead = useCallback(
+    (id: string) => {
+      setBellNotifications((prev) => {
+        const next = prev.map((n) => (n.id === id ? { ...n, isRead: true } : n));
+        persistBellList(next);
+        return next;
+      });
+    },
+    [persistBellList]
+  );
+
+  const markAllBellNotificationsRead = useCallback(() => {
+    setBellNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, isRead: true }));
+      persistBellList(next);
+      return next;
+    });
+  }, [persistBellList]);
+
+  const clearBellNotifications = useCallback(() => {
+    setBellNotifications([]);
+    persistBellList([]);
+  }, [persistBellList]);
+
   const dismissQuotaError = useCallback(() => setQuotaError(null), []);
 
   const dismissIncomingNotification = useCallback((id: string) => {
@@ -292,6 +543,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearIncomingNotifications = useCallback(() => {
     setIncomingNotifications([]);
+  }, []);
+
+  const requestOrderNotificationPermission = useCallback(async () => {
+    if (typeof window === 'undefined') return 'unsupported' as const;
+    const nativeNotif = getCapacitorLocalNotifications();
+    if (nativeNotif?.requestPermissions) {
+      try {
+        const res = await nativeNotif.requestPermissions();
+        return res?.display === 'granted' ? ('granted' as const) : ('denied' as const);
+      } catch {
+        return 'denied' as const;
+      }
+    }
+    if (!('Notification' in window)) return 'unsupported' as const;
+    if (Notification.permission === 'granted') return 'granted' as const;
+    if (window.self !== window.top && Notification.permission === 'denied') {
+      return 'blocked_iframe' as const;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      return result;
+    } catch {
+      return 'denied' as const;
+    }
+  }, []);
+
+  const sendTestOrderNotification = useCallback(async () => {
+    playOrderChime();
+    await triggerDevicePopupNotification(
+      'Tes Notifikasi Pesanan MputPos',
+      'Notifikasi pesanan masuk dari link pelanggan sudah aktif di HP Anda!',
+      `mputpos-test-${Date.now()}`
+    );
   }, []);
 
   const pushIncomingNotification = useCallback(
@@ -306,70 +590,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       };
       setIncomingNotifications((prev) => [notif, ...prev].slice(0, 5));
 
-      // Pleasant Web Audio chime for incoming order
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const now = ctx.currentTime;
-          const notes = [587.33, 880]; // D5 -> A5
-          notes.forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, now + idx * 0.13);
-            gain.gain.setValueAtTime(0.001, now + idx * 0.13);
-            gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.13 + 0.02);
-            gain.gain.exponentialRampToValueAtTime(
-              0.001,
-              now + idx * 0.13 + 0.28
-            );
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.13);
-            osc.stop(now + idx * 0.13 + 0.3);
-          });
-          window.setTimeout(() => {
-            ctx.close().catch(() => {});
-          }, 900);
+      setBellNotifications((prev) => {
+        if (prev.some((existing) => existing.orderId === notif.orderId)) {
+          return prev;
         }
-      } catch {
-        // Ignore audio playback block before user interaction
-      }
+        const next: BellOrderNotification[] = [
+          { ...notif, isRead: false },
+          ...prev,
+        ].slice(0, 30);
+        persistBellList(next);
+        return next;
+      });
 
-      // System notification if browser permission is granted
-      try {
-        if (
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          const title = `Pesanan Masuk: ${payload.customerName}`;
-          const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
-          if (navigator.serviceWorker?.controller) {
-            navigator.serviceWorker.ready
-              .then((reg) =>
-                reg.showNotification(title, {
-                  body,
-                  icon: './pwa-192x192.png',
-                  tag: `order-${payload.orderId}`,
-                })
-              )
-              .catch(() => {
-                new Notification(title, { body, icon: './pwa-192x192.png' });
-              });
-          } else {
-            new Notification(title, { body, icon: './pwa-192x192.png' });
-          }
-        }
-      } catch {
-        // Ignore unsupported Notification contexts
-      }
+      playOrderChime();
+
+      const title = `Pesanan Baru: ${payload.customerName}`;
+      const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
+      void triggerDevicePopupNotification(
+        title,
+        body,
+        `mputpos-order-${payload.orderId}`,
+        { orderId: payload.orderId, sheetId: payload.sheetId }
+      );
     },
-    []
+    [persistBellList]
   );
 
   const reportFirestoreError: (
@@ -826,6 +1070,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             imageUrl: (m.imageUrl || '').slice(0, BLUEPRINT_LIMITS.IMAGE_URL_MAX),
             variants: (m.variants || []).slice(0, BLUEPRINT_LIMITS.VARIANTS_MAX),
             addons: (m.addons || [])
+              .filter((a) => a.showInCustomerLink !== false)
               .slice(0, BLUEPRINT_LIMITS.ADDONS_MAX)
               .map((a) => ({
                 id: a.id,
@@ -1124,6 +1369,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           stockAci: Math.min(1000000, sanitizeNonNegNumber(stock.aci)),
           stockWalik: Math.min(1000000, sanitizeNonNegNumber(stock.walik)),
           stockSeuhah: Math.min(1000000, sanitizeNonNegNumber(stock.seuhah)),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user]
+  );
+
+  const updateTahuPongPackConfig = useCallback(
+    async (pricePerPack: number, pcsPerPack: number) => {
+      if (!user) return;
+      const path = `users/${user.uid}`;
+      const cleanPrice = Math.min(10000000, sanitizeNonNegNumber(pricePerPack));
+      const cleanQty = Math.max(
+        1,
+        Math.min(10000, Math.round(sanitizeNonNegNumber(pcsPerPack) || 1))
+      );
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          tahuPongPackPrice: cleanPrice,
+          tahuPongPackQty: cleanQty,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -1600,6 +1867,41 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, menuItems, menuCategories]
   );
 
+  const quickUpdateMenuVisibility = useCallback(
+    async (
+      menuItemId: string,
+      patch: {
+        isActive?: boolean;
+        showInCustomerLink?: boolean;
+        addons?: MenuAddon[];
+      }
+    ) => {
+      if (!user) return;
+      const path = `users/${user.uid}/menuItems/${menuItemId}`;
+      const payload: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof patch.isActive === 'boolean') {
+        payload.isActive = patch.isActive;
+      }
+      if (typeof patch.showInCustomerLink === 'boolean') {
+        payload.showInCustomerLink = patch.showInCustomerLink;
+      }
+      if (patch.addons !== undefined) {
+        payload.addons = sanitizeMenuAddons(patch.addons);
+      }
+      try {
+        await updateDoc(
+          doc(db, 'users', user.uid, 'menuItems', menuItemId),
+          payload
+        );
+      } catch (err) {
+        reportFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [user]
+  );
+
   const toggleMenuCustomerLink = useCallback(
     async (menuItemId: string, showInCustomerLink: boolean) => {
       if (!user) return;
@@ -1699,8 +2001,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       const totalAmount = cleanItems.reduce((sum, it) => sum + it.subtotal, 0);
 
+      const isValidMethod =
+        input.paymentMethod === 'cash' ||
+        input.paymentMethod === 'qris' ||
+        input.paymentMethod === 'transfer';
+
       try {
-        await setDoc(doc(db, 'users', user.uid, 'orders', id), {
+        const docPayload: Record<string, unknown> = {
           ownerId: user.uid,
           sheetId: input.sheetId,
           areaId: input.areaId,
@@ -1718,7 +2025,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           totalAmount,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (input.isPaid && isValidMethod && input.paymentMethod) {
+          docPayload.paymentMethod = input.paymentMethod;
+        }
+        await setDoc(doc(db, 'users', user.uid, 'orders', id), docPayload);
       } catch (err) {
         reportFirestoreError(err, OperationType.CREATE, path);
       }
@@ -1743,6 +2054,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         });
       const totalAmount = cleanItems.reduce((sum, it) => sum + it.subtotal, 0);
+      const isValidMethod =
+        input.paymentMethod === 'cash' ||
+        input.paymentMethod === 'qris' ||
+        input.paymentMethod === 'transfer';
 
       try {
         const updatePayload: Record<string, unknown> = {
@@ -1760,6 +2075,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           totalAmount,
           updatedAt: serverTimestamp(),
         };
+        if (input.isPaid && isValidMethod && input.paymentMethod) {
+          updatePayload.paymentMethod = input.paymentMethod;
+        }
         if (input.isProcessed !== undefined) {
           updatePayload.isProcessed = Boolean(input.isProcessed);
         }
@@ -1772,14 +2090,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const toggleOrderPaid = useCallback(
-    async (orderId: string, isPaid: boolean) => {
+    async (
+      orderId: string,
+      isPaid: boolean,
+      paymentMethod?: PaymentMethod
+    ) => {
       if (!user) return;
       const path = `users/${user.uid}/orders/${orderId}`;
+      const isValidMethod =
+        paymentMethod === 'cash' ||
+        paymentMethod === 'qris' ||
+        paymentMethod === 'transfer';
+      const payload: Record<string, unknown> = {
+        isPaid: Boolean(isPaid),
+        updatedAt: serverTimestamp(),
+      };
+      if (isPaid && isValidMethod && paymentMethod) {
+        payload.paymentMethod = paymentMethod;
+      }
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'orders', orderId), {
-          isPaid: Boolean(isPaid),
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(doc(db, 'users', user.uid, 'orders', orderId), payload);
       } catch (err) {
         reportFirestoreError(err, OperationType.UPDATE, path);
       }
@@ -2139,6 +2469,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       incomingNotifications,
       dismissIncomingNotification,
       clearIncomingNotifications,
+      bellNotifications,
+      unreadBellCount,
+      markBellNotificationRead,
+      markAllBellNotificationsRead,
+      clearBellNotifications,
+      requestOrderNotificationPermission,
+      sendTestOrderNotification,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -2148,6 +2485,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       logout,
       updateStoreBranding,
       updateTahuStock,
+      updateTahuPongPackConfig,
       batchUpdateMenuStocks,
       updateMenuCategories,
       renameMenuCategory,
@@ -2162,6 +2500,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteArea,
       createMenuItem,
       updateMenuItem,
+      quickUpdateMenuVisibility,
       toggleMenuCustomerLink,
       deleteMenuItem,
       seedMissingTahuMenus,
@@ -2198,6 +2537,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       incomingNotifications,
       dismissIncomingNotification,
       clearIncomingNotifications,
+      bellNotifications,
+      unreadBellCount,
+      markBellNotificationRead,
+      markAllBellNotificationsRead,
+      clearBellNotifications,
+      requestOrderNotificationPermission,
+      sendTestOrderNotification,
       loginWithGoogle,
       loginWithEmail,
       registerEmailAccount,
@@ -2207,6 +2553,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       logout,
       updateStoreBranding,
       updateTahuStock,
+      updateTahuPongPackConfig,
       batchUpdateMenuStocks,
       updateMenuCategories,
       renameMenuCategory,
@@ -2221,6 +2568,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteArea,
       createMenuItem,
       updateMenuItem,
+      quickUpdateMenuVisibility,
       toggleMenuCustomerLink,
       deleteMenuItem,
       seedMissingTahuMenus,

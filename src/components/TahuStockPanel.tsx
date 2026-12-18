@@ -53,6 +53,7 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
     menuCategories,
     menuItems,
     updateTahuStock,
+    updateTahuPongPackConfig,
     batchUpdateMenuStocks,
     updateMenuItem,
   } = useStore();
@@ -63,6 +64,17 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
   const [seuhahInput, setSeuhahInput] = useState(String(store?.stockSeuhah ?? 0));
   const [savingStock, setSavingStock] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Editable Tahu Pong pack price & pcs per pack
+  const [editingPackConfig, setEditingPackConfig] = useState(false);
+  const [packPriceInput, setPackPriceInput] = useState(
+    String(store?.tahuPongPackPrice ?? TAHU_PONG_PRICE_PER_PACK)
+  );
+  const [packQtyInput, setPackQtyInput] = useState(
+    String(store?.tahuPongPackQty ?? TAHU_PONG_PCS_PER_PACK)
+  );
+  const [savingPackConfig, setSavingPackConfig] = useState(false);
+  const [savedPackNotice, setSavedPackNotice] = useState(false);
 
   const [menuStockInputs, setMenuStockInputs] = useState<Record<string, string>>({});
   const [savingMenuStock, setSavingMenuStock] = useState(false);
@@ -83,6 +95,15 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
     setSeuhahInput(String(store?.stockSeuhah ?? 0));
   }, [store?.stockAci, store?.stockWalik, store?.stockSeuhah]);
 
+  useEffect(() => {
+    setPackPriceInput(
+      String(store?.tahuPongPackPrice ?? TAHU_PONG_PRICE_PER_PACK)
+    );
+    setPackQtyInput(
+      String(store?.tahuPongPackQty ?? TAHU_PONG_PCS_PER_PACK)
+    );
+  }, [store?.tahuPongPackPrice, store?.tahuPongPackQty]);
+
   const currentStock = useMemo(
     () => ({
       aci: sanitizeNonNegNumber(store?.stockAci ?? 0),
@@ -92,9 +113,34 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
     [store?.stockAci, store?.stockWalik, store?.stockSeuhah]
   );
 
+  const effectivePackPrice = useMemo(() => {
+    if (editingPackConfig) {
+      return sanitizeNonNegNumber(packPriceInput.replace(/\D/g, '') || 0);
+    }
+    return typeof store?.tahuPongPackPrice === 'number'
+      ? sanitizeNonNegNumber(store.tahuPongPackPrice)
+      : TAHU_PONG_PRICE_PER_PACK;
+  }, [editingPackConfig, packPriceInput, store?.tahuPongPackPrice]);
+
+  const effectivePackQty = useMemo(() => {
+    if (editingPackConfig) {
+      return Math.max(
+        1,
+        sanitizeNonNegNumber(packQtyInput.replace(/\D/g, '') || 1)
+      );
+    }
+    return typeof store?.tahuPongPackQty === 'number' && store.tahuPongPackQty >= 1
+      ? Math.round(store.tahuPongPackQty)
+      : TAHU_PONG_PCS_PER_PACK;
+  }, [editingPackConfig, packQtyInput, store?.tahuPongPackQty]);
+
   const summary = useMemo(
-    () => calculateTahuAndPongSummary(orders, menuItems, currentStock),
-    [orders, menuItems, currentStock]
+    () =>
+      calculateTahuAndPongSummary(orders, menuItems, currentStock, {
+        pricePerPack: effectivePackPrice,
+        pcsPerPack: effectivePackQty,
+      }),
+    [orders, menuItems, currentStock, effectivePackPrice, effectivePackQty]
   );
 
   const trackedMenuRows = useMemo(
@@ -123,6 +169,26 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
       setTimeout(() => setSavedNotice(false), 2200);
     } finally {
       setSavingStock(false);
+    }
+  };
+
+  const handleSavePackConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPackConfig(true);
+    try {
+      const cleanPrice = sanitizeNonNegNumber(
+        packPriceInput.replace(/\D/g, '') || 0
+      );
+      const cleanQty = Math.max(
+        1,
+        sanitizeNonNegNumber(packQtyInput.replace(/\D/g, '') || 1)
+      );
+      await updateTahuPongPackConfig(cleanPrice, cleanQty);
+      setEditingPackConfig(false);
+      setSavedPackNotice(true);
+      setTimeout(() => setSavedPackNotice(false), 2200);
+    } finally {
+      setSavingPackConfig(false);
     }
   };
 
@@ -429,17 +495,102 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
             </div>
 
             <div className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="h-4 w-4 text-orange-600" />
                   <h3 className="text-sm font-bold text-slate-900">
                     Tahu Pong yang Harus Dibeli
                   </h3>
                 </div>
-                <span className="rounded-lg bg-white px-2 py-0.5 text-[11px] font-bold text-orange-700 border border-orange-200">
-                  {formatRp(TAHU_PONG_PRICE_PER_PACK)} / {TAHU_PONG_PCS_PER_PACK} pcs
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {savedPackNotice && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 border border-emerald-200">
+                      <Check className="h-3 w-3" />
+                      Tersimpan
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditingPackConfig((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-orange-700 border border-orange-200 hover:bg-orange-50 transition-colors"
+                    title="Ubah harga dan jumlah isi tahu pong per bungkus"
+                  >
+                    <span>
+                      {formatRp(summary.packPrice)} / {summary.pcsPerPack} pcs
+                    </span>
+                    <Edit3 className="h-3 w-3 text-orange-500" />
+                  </button>
+                </div>
               </div>
+
+              {editingPackConfig && (
+                <form
+                  onSubmit={handleSavePackConfig}
+                  className="rounded-xl border border-orange-200 bg-white p-3 space-y-2.5"
+                >
+                  <p className="text-[11px] font-bold text-slate-800">
+                    Atur Harga &amp; Isi Tahu Pong per Bungkus
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Harga / Bungkus (Rp)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={packPriceInput}
+                        onChange={(e) =>
+                          setPackPriceInput(e.target.value.replace(/\D/g, ''))
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Isi / Bungkus (pcs)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={packQtyInput}
+                        onChange={(e) =>
+                          setPackQtyInput(e.target.value.replace(/\D/g, ''))
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-orange-500 focus:bg-white focus:outline-none min-h-[38px]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPackPriceInput(
+                          String(
+                            store?.tahuPongPackPrice ?? TAHU_PONG_PRICE_PER_PACK
+                          )
+                        );
+                        setPackQtyInput(
+                          String(
+                            store?.tahuPongPackQty ?? TAHU_PONG_PCS_PER_PACK
+                          )
+                        );
+                        setEditingPackConfig(false);
+                      }}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 min-h-[34px]"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingPackConfig}
+                      className="rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-700 disabled:opacity-60 min-h-[34px]"
+                    >
+                      {savingPackConfig ? 'Menyimpan...' : 'Simpan Harga'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="space-y-1.5 text-xs text-slate-700">
                 <div className="flex justify-between">
@@ -481,7 +632,7 @@ export const TahuStockPanel: React.FC<TahuStockPanelProps> = ({
                   </strong>
                 </div>
                 <div className="text-slate-600">
-                  Kelipatan 12 pcs:{' '}
+                  Kelipatan {summary.pcsPerPack} pcs:{' '}
                   <strong className="font-mono text-orange-700">
                     {summary.packsOf12Needed} bungkus ({formatRp(summary.packPurchaseCost)})
                   </strong>
