@@ -8,7 +8,7 @@ import {
   sendHighPriorityFcmToStore,
   type ApiRequest,
   type ApiResponse,
-} from './_pushUtils';
+} from './_pushUtils.js';
 
 // Best-effort in-memory anti-spam & deduplication per serverless instance
 const rateLimitByStore = new Map<string, number[]>();

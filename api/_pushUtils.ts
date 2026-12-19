@@ -7,6 +7,7 @@ const GOOGLE_CERTS_URL =
 
 const ALLOWED_ORIGINS = new Set<string>([
   'https://dapur-mput-orderlink.vercel.app',
+  'https://dedenpahlan22.github.io',
   'https://localhost',
   'http://localhost',
   'capacitor://localhost',
@@ -51,7 +52,7 @@ export function applyCors(req: ApiRequest, res: ApiResponse): boolean {
     }
   }
 
-  res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -108,15 +109,24 @@ export function hashDeviceToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex').slice(0, 32);
 }
 
+function stripWrappingQuotes(value: string): string {
+  return value
+    .trim()
+    .replace(/,$/, '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
 export function getFcmConfig(): {
   projectId: string;
   clientEmail: string;
   privateKey: string;
 } | null {
-  const projectId = (process.env.FCM_PROJECT_ID || '').trim();
-  const clientEmail = (process.env.FCM_CLIENT_EMAIL || '').trim();
-  const rawKey = process.env.FCM_PRIVATE_KEY || '';
-  const privateKey = rawKey.replace(/\\n/g, '\n').trim();
+  const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '');
+  const clientEmail = stripWrappingQuotes(process.env.FCM_CLIENT_EMAIL || '');
+  const rawKey = stripWrappingQuotes(process.env.FCM_PRIVATE_KEY || '');
+  const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
 
   if (!projectId || !clientEmail || !privateKey) {
     return null;

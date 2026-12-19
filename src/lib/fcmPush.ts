@@ -43,7 +43,11 @@ export function getCapacitorPushNotifications(): CapacitorPushNotificationsPlugi
 
 export function resolvePushApiBase(publicWebUrl?: string): string {
   const cleaned = (publicWebUrl || '').trim().replace(/\/+$/, '');
-  if (cleaned && /^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/.test(cleaned)) {
+  if (
+    cleaned &&
+    /^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/.test(cleaned) &&
+    !cleaned.includes('github.io')
+  ) {
     return cleaned;
   }
   if (typeof window !== 'undefined') {
@@ -52,6 +56,7 @@ export function resolvePushApiBase(publicWebUrl?: string): string {
       origin.startsWith('https://') &&
       !origin.includes('localhost') &&
       !origin.includes('127.0.0.1') &&
+      !origin.includes('github.io') &&
       !origin.includes('ais-dev-') &&
       !origin.includes('ais-pre-')
     ) {

@@ -7,7 +7,7 @@ import {
   verifySellerIdToken,
   type ApiRequest,
   type ApiResponse,
-} from './_pushUtils';
+} from './_pushUtils.js';
 
 function isValidFcmToken(value: unknown): value is string {
   return (

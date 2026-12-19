@@ -5,10 +5,15 @@ import {
   verifySellerIdToken,
   type ApiRequest,
   type ApiResponse,
-} from './_pushUtils';
+} from './_pushUtils.js';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (applyCors(req, res)) return;
+
+  if (req.method === 'GET') {
+    res.status(200).json({ ok: true, configured: Boolean(getFcmConfig()) });
+    return;
+  }
 
   if (req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'Method not allowed' });

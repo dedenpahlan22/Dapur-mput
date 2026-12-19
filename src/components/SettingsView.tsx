@@ -207,12 +207,16 @@ export const SettingsView: React.FC = () => {
       );
     } else if (res.serverConfigured === false) {
       setNotifFeedback(
-        'Tes popup lokal terkirim. Jalur push server (FCM) belum dihubungkan di Vercel/GitHub.'
+        'Tes popup lokal terkirim, tapi server push di Vercel belum siap/terhubung.'
+      );
+    } else if (res.serverConfigured === true && (res.serverSent || 0) === 0) {
+      setNotifFeedback(
+        'Tes popup lokal terkirim, tapi HP ini belum terdaftar di server push. Pastikan pakai APK terbaru & coba matikan lalu nyalakan sakelar.'
       );
     } else {
       setNotifFeedback('Tes suara & popup notifikasi telah dikirim.');
     }
-    setTimeout(() => setNotifFeedback(''), 4500);
+    setTimeout(() => setNotifFeedback(''), 5500);
   };
 
   const handlePickLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1032,6 +1036,21 @@ export const SettingsView: React.FC = () => {
               {fcmPushStatus === 'registered' && (
                 <p className="font-bold text-emerald-700">
                   Notifikasi server aktif — pesanan tetap masuk walau aplikasi ditutup total.
+                </p>
+              )}
+              {fcmPushStatus === 'missing_google_services' && (
+                <p className="font-bold text-amber-700">
+                  APK ini belum terhubung ke Firebase Push. Pastikan secret GitHub benar lalu unduh &amp; install APK terbaru.
+                </p>
+              )}
+              {fcmPushStatus === 'error' && (
+                <p className="font-bold text-rose-700">
+                  Gagal menghubungi server push. Pastikan deployment Vercel terbaru sudah Ready lalu coba nyalakan ulang sakelar.
+                </p>
+              )}
+              {fcmPushStatus === 'pending_server' && (
+                <p className="font-bold text-amber-700">
+                  Menghubungkan ke server push... pastikan aplikasi terbuka dengan internet aktif.
                 </p>
               )}
               <p>
