@@ -118,6 +118,16 @@ function stripWrappingQuotes(value: string): string {
     .trim();
 }
 
+function normalizePrivateKey(raw: string): string {
+  return stripWrappingQuotes(raw)
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/BEGIN_PRIVATE_KEY/g, 'BEGIN PRIVATE KEY')
+    .replace(/END_PRIVATE_KEY/g, 'END PRIVATE KEY')
+    .trim();
+}
+
 export function getFcmConfigDiagnostics(): {
   hasProjectId: boolean;
   validProjectId: boolean;
@@ -127,14 +137,15 @@ export function getFcmConfigDiagnostics(): {
 } {
   const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '').toLowerCase();
   const clientEmail = stripWrappingQuotes(process.env.FCM_CLIENT_EMAIL || '');
-  const rawKey = stripWrappingQuotes(process.env.FCM_PRIVATE_KEY || '');
-  const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
+  const privateKey = normalizePrivateKey(process.env.FCM_PRIVATE_KEY || '');
   return {
     hasProjectId: Boolean(projectId),
     validProjectId: /^[a-z0-9-]+$/.test(projectId),
     hasClientEmail: Boolean(clientEmail),
     hasPrivateKey: Boolean(privateKey),
-    privateKeyHasHeader: privateKey.includes('BEGIN PRIVATE KEY'),
+    privateKeyHasHeader:
+      privateKey.includes('BEGIN PRIVATE KEY') &&
+      privateKey.includes('END PRIVATE KEY'),
   };
 }
 
@@ -145,8 +156,7 @@ export function getFcmConfig(): {
 } | null {
   const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '').toLowerCase();
   const clientEmail = stripWrappingQuotes(process.env.FCM_CLIENT_EMAIL || '');
-  const rawKey = stripWrappingQuotes(process.env.FCM_PRIVATE_KEY || '');
-  const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
+  const privateKey = normalizePrivateKey(process.env.FCM_PRIVATE_KEY || '');
 
   if (!projectId || !clientEmail || !privateKey) {
     return null;
@@ -155,6 +165,61 @@ export function getFcmConfig(): {
     return null;
   }
   return { projectId, clientEmail, privateKey };
+}
+
+export async function diagnoseFcmConnection(): Promise<{
+  ok: boolean;
+  stage: string;
+  httpStatus?: number;
+}> {
+  const cfg = getFcmConfig();
+  if (!cfg) {
+    return { ok: false, stage: 'config_missing_or_invalid' };
+  }
+  try {
+    const testSigner = crypto.createSign('RSA-SHA256');
+    testSigner.update('mputpos-health');
+    testSigner.end();
+    testSigner.sign(cfg.privateKey);
+  } catch {
+    return { ok: false, stage: 'private_key_parse_or_sign_failed' };
+  }
+
+  let accessToken = '';
+  try {
+    accessToken = await getPushProjectAccessToken();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const m = msg.match(/\((\d{3})\)/);
+    return {
+      ok: false,
+      stage: 'oauth_exchange_failed',
+      httpStatus: m ? Number(m[1]) : undefined,
+    };
+  }
+
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents:runQuery`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'pushDevices' }],
+          limit: 1,
+        },
+      }),
+    });
+    if (!resp.ok) {
+      return { ok: false, stage: 'firestore_query_failed', httpStatus: resp.status };
+    }
+    return { ok: true, stage: 'ok', httpStatus: resp.status };
+  } catch {
+    return { ok: false, stage: 'firestore_network_failed' };
+  }
 }
 
 // --- Verify Firebase ID Token (RS256 against Google public certs, no IAM required) ---

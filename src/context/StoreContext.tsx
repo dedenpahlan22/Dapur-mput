@@ -1148,8 +1148,48 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           });
 
         if (!ordersInitialLoadedRef.current) {
+          const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+          const recentCustomerNotifs: BellOrderNotification[] = [];
           for (const ord of list) {
             notifiedOrderIdsRef.current.add(ord.id);
+            if (ord.source === 'customer') {
+              const ordMs = ord.createdAt?.toMillis?.() ?? 0;
+              if (ordMs >= cutoffMs) {
+                const summary = (ord.items || [])
+                  .slice(0, 2)
+                  .map((it) => `${it.qty}x ${it.menuName}`)
+                  .join(', ');
+                const extra =
+                  (ord.items || []).length > 2
+                    ? ` +${ord.items.length - 2} menu`
+                    : '';
+                recentCustomerNotifs.push({
+                  id: ord.id,
+                  orderId: ord.id,
+                  sheetId: ord.sheetId,
+                  customerName: ord.customerName || 'Pelanggan Online',
+                  areaName: ord.areaName || 'Online',
+                  totalAmount: Number(ord.totalAmount || 0),
+                  itemSummary: `${summary}${extra}` || 'Pesanan baru',
+                  createdAtMs: ordMs,
+                  isRead: false,
+                });
+              }
+            }
+          }
+          if (recentCustomerNotifs.length > 0) {
+            setBellNotifications((prev) => {
+              const seenIds = new Set(prev.map((n) => n.orderId));
+              const missing = recentCustomerNotifs.filter(
+                (n) => !seenIds.has(n.orderId)
+              );
+              if (missing.length === 0) return prev;
+              const next = [...missing, ...prev]
+                .sort((a, b) => b.createdAtMs - a.createdAtMs)
+                .slice(0, 30);
+              persistBellList(next);
+              return next;
+            });
           }
           ordersInitialLoadedRef.current = true;
         } else {
