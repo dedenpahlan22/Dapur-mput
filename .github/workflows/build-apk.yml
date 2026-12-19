@@ -35,10 +35,22 @@ jobs:
           npm run build
 
       - name: Install Capacitor & generate Android project
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          npm install --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7 @capacitor/share@^7 @capacitor/local-notifications@^7 @capacitor/assets
+          npm install --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7 @capacitor/share@^7 @capacitor/local-notifications@^7 @capacitor/push-notifications@^7 @capacitor/assets
           if [ ! -d "android" ]; then
             npx cap add android
+          fi
+          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+            echo "Injecting google-services.json from FIREBASE_GOOGLE_SERVICES_JSON secret..."
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          elif [ -n "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Injecting google-services.json from Base64 secret..."
+            echo "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+          else
+            echo "Firebase FCM secret not set yet — building APK without google-services.json."
           fi
           mkdir -p assets
           cp public/pwa-512x512.png assets/icon-only.png
@@ -50,7 +62,7 @@ jobs:
             mkdir -p android/app/src/main/res/mipmap-xxxhdpi
             cp assets/icon-background.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_background.png
           fi
-          node -e "const fs=require('fs'),p='android/app/src/main/AndroidManifest.xml';if(fs.existsSync(p)){let xml=fs.readFileSync(p,'utf8');if(!xml.includes('POST_NOTIFICATIONS')){xml=xml.replace('<manifest','<manifest').replace('</manifest>','    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n</manifest>');fs.writeFileSync(p,xml);}}"
+          node -e "const fs=require('fs'),p='android/app/src/main/AndroidManifest.xml';if(fs.existsSync(p)){let xml=fs.readFileSync(p,'utf8');if(!xml.includes('POST_NOTIFICATIONS')){xml=xml.replace('</manifest>','    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n</manifest>');}if(!xml.includes('default_notification_channel_id')){const meta='\n        <meta-data android:name=\"com.google.firebase.messaging.default_notification_channel_id\" android:value=\"mputpos_orders_v2\" />\n        <meta-data android:name=\"com.google.firebase.messaging.default_notification_icon\" android:resource=\"@mipmap/ic_launcher\" />\n    ';xml=xml.replace('</application>',meta+'</application>');}fs.writeFileSync(p,xml);}"
           npx cap sync android
 
       - name: Accept Android SDK licenses

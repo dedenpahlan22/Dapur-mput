@@ -15,6 +15,7 @@ import {
 import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { DEFAULT_LOGO_URL, DEFAULT_PAYMENT_INFO } from '../data/defaults';
 import { db, isQuotaExceededError } from '../lib/firebase';
+import { triggerOrderPushNotification } from '../lib/fcmPush';
 import {
   BLUEPRINT_LIMITS,
   type OrderItem,
@@ -540,6 +541,21 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
           createdAt: serverTimestamp(),
         }
       );
+
+      const itemSummaryPart = cleanItems
+        .slice(0, 2)
+        .map((it) => `${it.qty}x ${it.menuName}`)
+        .join(', ');
+      const extraCount = cleanItems.length > 2 ? ` +${cleanItems.length - 2} menu` : '';
+      triggerOrderPushNotification({
+        storeId: storefront.storeId,
+        orderId: publicOrderId,
+        sheetId: storefront.targetSheetId,
+        customerName: cleanName,
+        areaName: sanitizeStr(chosenArea.name, BLUEPRINT_LIMITS.AREA_NAME_MAX),
+        itemSummary: `${itemSummaryPart}${extraCount}` || 'Pesanan baru',
+        totalAmount: cleanTotal,
+      });
 
       setSubmittedSummary({
         customerName: cleanName,

@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
-  BellRing,
   Calculator,
   ChevronDown,
   ClipboardList,
@@ -106,15 +105,12 @@ const AppShell: React.FC = () => {
     store,
     quotaError,
     dismissQuotaError,
-    incomingNotifications,
     dismissIncomingNotification,
-    clearIncomingNotifications,
     bellNotifications,
     unreadBellCount,
     markBellNotificationRead,
     markAllBellNotificationsRead,
     clearBellNotifications,
-    requestOrderNotificationPermission,
     setActiveSheetId,
   } = useStore();
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
@@ -136,17 +132,6 @@ const AppShell: React.FC = () => {
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const [quickOrderModalOpen, setQuickOrderModalOpen] = useState(false);
-  const [notifPermission, setNotifPermission] = useState<string>(() => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      return 'unsupported';
-    }
-    return Notification.permission;
-  });
-
-  const handleRequestBrowserNotifications = async () => {
-    const result = await requestOrderNotificationPermission();
-    setNotifPermission(result);
-  };
 
   if (!authReady) {
     return (
@@ -445,21 +430,6 @@ const AppShell: React.FC = () => {
                         })
                       )}
                     </div>
-
-                    {notifPermission !== 'granted' && (
-                      <div className="border-t border-slate-100 bg-slate-50 px-4 py-2.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-600">
-                          Ingin muncul popup di layar HP?
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleRequestBrowserNotifications}
-                          className="rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-orange-700 shrink-0"
-                        >
-                          Aktifkan
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </>
               )}
@@ -488,94 +458,6 @@ const AppShell: React.FC = () => {
           </div>
         </div>
       </header>
-
-      {/* Incoming Customer Order Notifications */}
-      {incomingNotifications.length > 0 && (
-        <div
-          aria-live="polite"
-          className="fixed top-16 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] z-50 space-y-2"
-        >
-          {incomingNotifications.map((notif) => (
-            <div
-              key={notif.id}
-              className="rounded-2xl border-2 border-orange-500 bg-white p-3.5 shadow-2xl shadow-orange-900/15 space-y-2.5"
-            >
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white animate-pulse">
-                    <BellRing className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-extrabold text-orange-700">
-                        Pesanan Masuk!
-                      </span>
-                      <span className="rounded-md bg-orange-50 px-1.5 py-0.5 text-[10px] font-bold text-orange-700 border border-orange-200">
-                        {notif.areaName}
-                      </span>
-                    </div>
-                    <p className="text-sm font-bold text-slate-900 truncate mt-0.5">
-                      {notif.customerName}
-                    </p>
-                    <p className="text-xs text-slate-600 truncate">
-                      {notif.itemSummary}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dismissIncomingNotification(notif.id)}
-                  aria-label="Tutup notifikasi pesanan"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
-                  {formatRp(notif.totalAmount)}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {notifPermission === 'default' && (
-                    <button
-                      type="button"
-                      onClick={handleRequestBrowserNotifications}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 min-h-[34px]"
-                    >
-                      Izinkan Notif HP
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (notif.sheetId) setActiveSheetId(notif.sheetId);
-                      setActiveTab('orders');
-                      markBellNotificationRead(notif.id);
-                      dismissIncomingNotification(notif.id);
-                    }}
-                    className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 min-h-[34px]"
-                  >
-                    Lihat Pesanan
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {incomingNotifications.length > 1 && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={clearIncomingNotifications}
-                className="rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] font-bold text-slate-600 shadow-sm hover:bg-slate-50"
-              >
-                Tutup Semua ({incomingNotifications.length})
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Main Scrollable Content */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 pt-4 pb-28 md:pb-10">

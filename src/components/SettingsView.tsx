@@ -38,6 +38,10 @@ export const SettingsView: React.FC = () => {
     menuItems,
     updateStoreBranding,
     quickUpdateMenuVisibility,
+    popupNotifPermission,
+    popupNotifEnabled,
+    fcmPushStatus,
+    setPopupNotifEnabled,
     requestOrderNotificationPermission,
     sendTestOrderNotification,
     createSheet,
@@ -92,20 +96,7 @@ export const SettingsView: React.FC = () => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  // Notification permission state
-  const [notifStatus, setNotifStatus] = useState<string>(() => {
-    if (typeof window === 'undefined') return 'unsupported';
-    const isNative = Boolean(
-      (
-        window as unknown as {
-          Capacitor?: { isNativePlatform?: () => boolean };
-        }
-      ).Capacitor?.isNativePlatform?.()
-    );
-    if (isNative) return 'native';
-    if (!('Notification' in window)) return 'unsupported';
-    return Notification.permission;
-  });
+  // Notification feedback state (permission & enabled state persisted in StoreContext)
   const [notifFeedback, setNotifFeedback] = useState('');
 
   useEffect(() => {
@@ -170,19 +161,37 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleEnableNotifications = async () => {
+  const handleToggleNotifications = async () => {
+    const isCurrentlyActive =
+      popupNotifEnabled && popupNotifPermission === 'granted';
+    if (isCurrentlyActive) {
+      setPopupNotifEnabled(false);
+      setNotifFeedback(
+        'Notifikasi popup HP dimatikan. Pesanan tetap tercatat di ikon Lonceng.'
+      );
+      setTimeout(() => setNotifFeedback(''), 4000);
+      return;
+    }
+
+    if (popupNotifPermission === 'granted') {
+      setPopupNotifEnabled(true);
+      setNotifFeedback('Notifikasi popup HP diaktifkan!');
+      setTimeout(() => setNotifFeedback(''), 3500);
+      return;
+    }
+
     const res = await requestOrderNotificationPermission();
-    setNotifStatus(res);
     if (res === 'granted') {
-      setNotifFeedback('Notifikasi popup HP aktif! Silakan coba tombol Tes.');
+      setPopupNotifEnabled(true);
+      setNotifFeedback('Notifikasi popup HP diaktifkan!');
       await sendTestOrderNotification();
     } else if (res === 'blocked_iframe') {
       setNotifFeedback(
-        'Diblokir tampilan preview. Buka langsung di Chrome / aplikasi terpasang (Vercel/APK).'
+        'Tidak bisa diaktifkan di tampilan preview. Buka langsung di aplikasi MputPos (APK / Chrome).'
       );
     } else if (res === 'denied') {
       setNotifFeedback(
-        'Izin ditolak browser. Aktifkan di Setelan Situs Chrome -> Notifikasi -> Izinkan.'
+        'Izin diblokir oleh HP. Buka Pengaturan HP → Aplikasi → MputPos → Notifikasi → Izinkan.'
       );
     } else {
       setNotifFeedback('Perangkat ini tidak mendukung popup notifikasi browser.');
@@ -191,9 +200,19 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleTestNotification = async () => {
-    await sendTestOrderNotification();
-    setNotifFeedback('Tes suara & popup notifikasi telah dikirim.');
-    setTimeout(() => setNotifFeedback(''), 3500);
+    const res = await sendTestOrderNotification();
+    if (res.serverConfigured && (res.serverSent || 0) > 0) {
+      setNotifFeedback(
+        'Tes popup lokal & push server (FCM) berhasil dikirim! Notif tetap masuk walau aplikasi ditutup.'
+      );
+    } else if (res.serverConfigured === false) {
+      setNotifFeedback(
+        'Tes popup lokal terkirim. Jalur push server (FCM) belum dihubungkan di Vercel/GitHub.'
+      );
+    } else {
+      setNotifFeedback('Tes suara & popup notifikasi telah dikirim.');
+    }
+    setTimeout(() => setNotifFeedback(''), 4500);
   };
 
   const handlePickLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -263,21 +282,25 @@ export const SettingsView: React.FC = () => {
     setEditingAreaId(null);
   };
 
-  const notifBadgeLabel =
-    notifStatus === 'granted' || notifStatus === 'native'
-      ? 'Aktif'
-      : notifStatus === 'denied'
-        ? 'Diblokir'
-        : notifStatus === 'unsupported'
-          ? 'Tidak Didukung'
-          : 'Belum Aktif';
+  const isPopupActive = popupNotifEnabled && popupNotifPermission === 'granted';
 
-  const notifBadgeClass =
-    notifStatus === 'granted' || notifStatus === 'native'
-      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-      : notifStatus === 'denied'
+  const notifBadgeLabel = isPopupActive
+    ? 'Aktif'
+    : popupNotifPermission === 'blocked_iframe'
+      ? 'Preview'
+      : popupNotifPermission === 'denied'
+        ? 'Diblokir'
+        : popupNotifPermission === 'unsupported'
+          ? 'Tidak Didukung'
+          : 'Nonaktif';
+
+  const notifBadgeClass = isPopupActive
+    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+    : popupNotifPermission === 'blocked_iframe'
+      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+      : popupNotifPermission === 'denied'
         ? 'bg-rose-50 text-rose-700 border border-rose-200'
-        : 'bg-amber-50 text-amber-700 border border-amber-200';
+        : 'bg-slate-100 text-slate-600 border border-slate-200';
 
   const shownMenuCount = useMemo(
     () => menuItems.filter((m) => m.showInCustomerLink !== false).length,
@@ -943,28 +966,61 @@ export const SettingsView: React.FC = () => {
 
         {openSections.notifications && (
           <div className="border-t border-slate-100 p-5 space-y-3.5">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900">
+                  Notifikasi Popup HP
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {isPopupActive
+                    ? 'Aktif — HP berbunyi & muncul popup saat pesanan masuk.'
+                    : 'Nonaktif — hanya tercatat di ikon Lonceng.'}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={handleEnableNotifications}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700 min-h-[40px]"
+                role="switch"
+                aria-checked={isPopupActive}
+                aria-label="Aktifkan atau nonaktifkan notifikasi popup HP"
+                onClick={handleToggleNotifications}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-1 ${
+                  isPopupActive ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
               >
-                <BellRing className="h-3.5 w-3.5" />
-                <span>
-                  {notifStatus === 'granted'
-                    ? 'Periksa Izin Popup'
-                    : 'Aktifkan Popup HP'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={handleTestNotification}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px]"
-              >
-                <Volume2 className="h-3.5 w-3.5 text-orange-600" />
-                <span>Tes Popup</span>
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    isPopupActive ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleTestNotification}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[42px]"
+            >
+              <Volume2 className="h-3.5 w-3.5 text-orange-600" />
+              <span>Tes Popup Notifikasi HP</span>
+            </button>
+
+            {popupNotifPermission === 'blocked_iframe' && (
+              <p className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[11px] font-semibold text-amber-900 leading-relaxed">
+                Sakelar tidak bisa dinyalakan di layar <strong>preview</strong> ini (dibatasi otomatis oleh Chrome). Buka langsung lewat <strong>APK MputPos</strong> atau link web Vercel Anda di Chrome untuk mengaktifkannya.
+              </p>
+            )}
+
+            {popupNotifPermission === 'denied' && (
+              <p className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-[11px] font-semibold text-rose-800 leading-relaxed">
+                Izin notifikasi diblokir oleh HP. Buka <strong>Pengaturan HP → Aplikasi → MputPos / Chrome → Notifikasi → Izinkan</strong>, lalu kembali ke sini.
+              </p>
+            )}
+
+            {popupNotifPermission === 'unsupported' && (
+              <p className="rounded-xl bg-slate-100 border border-slate-200 px-3.5 py-2.5 text-[11px] font-semibold text-slate-700 leading-relaxed">
+                Browser ini belum mendukung popup notifikasi. Gunakan APK MputPos atau Google Chrome.
+              </p>
+            )}
 
             {notifFeedback && (
               <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-700">
@@ -972,9 +1028,16 @@ export const SettingsView: React.FC = () => {
               </p>
             )}
 
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Popup muncul selama aplikasi/PWA terbuka atau berjalan di latar belakang HP. Semua pesanan link pelanggan juga otomatis masuk ke ikon <strong>Lonceng</strong> di bagian atas aplikasi.
-            </p>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-[11px] text-slate-600 leading-relaxed space-y-1">
+              {fcmPushStatus === 'registered' && (
+                <p className="font-bold text-emerald-700">
+                  Notifikasi server aktif — pesanan tetap masuk walau aplikasi ditutup total.
+                </p>
+              )}
+              <p>
+                Pilihan Aktif/Nonaktif tersimpan otomatis di HP Anda, jadi tidak akan berubah sendiri saat aplikasi ditutup.
+              </p>
+            </div>
           </div>
         )}
       </section>

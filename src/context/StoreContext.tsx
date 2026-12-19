@@ -46,6 +46,14 @@ import {
   testConnection,
 } from '../lib/firebase';
 import {
+  getCapacitorPushNotifications,
+  registerFcmPush,
+  sendServerTestPush,
+  setFcmNotificationTapHandler,
+  unregisterFcmPush,
+  type FcmPushStatus,
+} from '../lib/fcmPush';
+import {
   BLUEPRINT_LIMITS,
   type Area,
   type BellOrderNotification,
@@ -149,38 +157,87 @@ function playOrderChime() {
   }
 }
 
+const POPUP_NOTIF_PREF_KEY = 'mputpos_popup_notif_pref';
+const ORDERS_NOTIF_CHANNEL_ID = 'mputpos_orders_v2';
+
+type PopupNotifPermission =
+  | 'granted'
+  | 'denied'
+  | 'default'
+  | 'unsupported'
+  | 'blocked_iframe';
+
+function readPopupNotifPref(): 'enabled' | 'disabled' | 'unset' {
+  if (typeof window === 'undefined') return 'unset';
+  try {
+    const val = window.localStorage.getItem(POPUP_NOTIF_PREF_KEY);
+    if (val === 'enabled' || val === 'disabled') return val;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'unset';
+}
+
+function writePopupNotifPref(val: 'enabled' | 'disabled'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(POPUP_NOTIF_PREF_KEY, val);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+let cachedSwRegistration: ServiceWorkerRegistration | null = null;
+let nativeChannelInitialized = false;
+
+async function ensureNativeNotificationChannel(): Promise<void> {
+  if (nativeChannelInitialized) return;
+  const nativeNotif = getCapacitorLocalNotifications();
+  if (!nativeNotif?.createChannel) return;
+  try {
+    await nativeNotif.createChannel({
+      id: ORDERS_NOTIF_CHANNEL_ID,
+      name: 'Pesanan Masuk',
+      description: 'Notifikasi pesanan baru dari link pelanggan MputPos',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+    nativeChannelInitialized = true;
+  } catch {
+    // Retry on next attempt if channel creation failed
+  }
+}
+
 async function triggerDevicePopupNotification(
   title: string,
   body: string,
   tag: string,
-  extraData?: Record<string, unknown>
+  extraData?: Record<string, unknown>,
+  options?: { bypassEnabledCheck?: boolean }
 ): Promise<void> {
   if (typeof window === 'undefined') return;
 
-  // 1. Native Android APK via Capacitor LocalNotifications
+  // Respect explicit user preference (unless testing manually)
+  if (!options?.bypassEnabledCheck && readPopupNotifPref() === 'disabled') {
+    return;
+  }
+
+  // 1. Native Android APK via Capacitor LocalNotifications (instant notify without AlarmManager delay)
   const nativeNotif = getCapacitorLocalNotifications();
   if (nativeNotif?.schedule) {
     try {
-      const perm = await nativeNotif.checkPermissions?.();
-      if (perm?.display !== 'granted') {
-        await nativeNotif.requestPermissions?.();
+      if (!nativeChannelInitialized) {
+        void ensureNativeNotificationChannel();
       }
-      await nativeNotif.createChannel?.({
-        id: 'mputpos_orders',
-        name: 'Pesanan Masuk',
-        description: 'Notifikasi pesanan baru dari link pelanggan MputPos',
-        importance: 5,
-        visibility: 1,
-        vibration: true,
-      });
+      // Omitting `schedule` dispatches immediately via NotificationManager.notify()
       await nativeNotif.schedule({
         notifications: [
           {
             id: Math.floor((Date.now() % 2000000000) + Math.random() * 1000),
             title,
             body,
-            channelId: 'mputpos_orders',
-            schedule: { at: new Date(Date.now() + 120) },
+            channelId: ORDERS_NOTIF_CHANNEL_ID,
             extra: extraData,
           },
         ],
@@ -191,7 +248,7 @@ async function triggerDevicePopupNotification(
     }
   }
 
-  // 2. Web / PWA Service Worker Notification
+  // 2. Web / PWA Service Worker Notification (use cached registration for zero delay)
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') {
       return;
@@ -210,13 +267,19 @@ async function triggerDevicePopupNotification(
       data: { url: './?tab=orders', ...(extraData || {}) },
     };
 
+    if (cachedSwRegistration && 'showNotification' in cachedSwRegistration) {
+      await cachedSwRegistration.showNotification(title, notifOptions);
+      return;
+    }
+
     if ('serviceWorker' in navigator) {
       try {
         const reg = await Promise.race([
           navigator.serviceWorker.ready,
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 900)),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 250)),
         ]);
         if (reg && 'showNotification' in reg) {
+          cachedSwRegistration = reg;
           await reg.showNotification(title, notifOptions);
           return;
         }
@@ -332,10 +395,12 @@ interface StoreContextValue {
   markBellNotificationRead: (id: string) => void;
   markAllBellNotificationsRead: () => void;
   clearBellNotifications: () => void;
-  requestOrderNotificationPermission: () => Promise<
-    'granted' | 'denied' | 'default' | 'unsupported' | 'blocked_iframe'
-  >;
-  sendTestOrderNotification: () => Promise<void>;
+  popupNotifPermission: PopupNotifPermission;
+  popupNotifEnabled: boolean;
+  fcmPushStatus: FcmPushStatus;
+  setPopupNotifEnabled: (enabled: boolean) => void;
+  requestOrderNotificationPermission: () => Promise<PopupNotifPermission>;
+  sendTestOrderNotification: () => Promise<{ serverSent?: number; serverConfigured?: boolean }>;
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerEmailAccount: (
@@ -449,6 +514,85 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [bellNotifications, setBellNotifications] = useState<
     BellOrderNotification[]
   >([]);
+  const [popupNotifPermission, setPopupNotifPermission] =
+    useState<PopupNotifPermission>(() => {
+      if (typeof window === 'undefined') return 'unsupported';
+      if (getCapacitorLocalNotifications()) return 'default';
+      if (!('Notification' in window)) return 'unsupported';
+      return Notification.permission as PopupNotifPermission;
+    });
+  const [popupNotifEnabled, setPopupNotifEnabledState] = useState<boolean>(
+    () => readPopupNotifPref() === 'enabled'
+  );
+  const [fcmPushStatus, setFcmPushStatus] = useState<FcmPushStatus>(() =>
+    getCapacitorPushNotifications() ? 'pending_server' : 'not_apk'
+  );
+
+  const popupNotifEnabledRef = useRef<boolean>(popupNotifEnabled);
+  useEffect(() => {
+    popupNotifEnabledRef.current = popupNotifEnabled;
+  }, [popupNotifEnabled]);
+
+  // On mount: check real OS permission (Capacitor Android or Web), cache SW, pre-create Android channel
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+
+    const nativeNotif = getCapacitorLocalNotifications();
+    if (nativeNotif) {
+      void ensureNativeNotificationChannel();
+      if (nativeNotif.checkPermissions) {
+        nativeNotif
+          .checkPermissions()
+          .then((res) => {
+            if (cancelled) return;
+            const perm: PopupNotifPermission =
+              res?.display === 'granted'
+                ? 'granted'
+                : res?.display === 'denied'
+                  ? 'denied'
+                  : 'default';
+            setPopupNotifPermission(perm);
+            const savedPref = readPopupNotifPref();
+            if (perm === 'granted' && savedPref !== 'disabled') {
+              writePopupNotifPref('enabled');
+              setPopupNotifEnabledState(true);
+            } else if (savedPref === 'disabled') {
+              setPopupNotifEnabledState(false);
+            }
+          })
+          .catch(() => {
+            // Keep existing pref safely
+          });
+      }
+    } else if (window.self !== window.top) {
+      setPopupNotifPermission('blocked_iframe');
+      setPopupNotifEnabledState(false);
+    } else if ('Notification' in window) {
+      const perm = Notification.permission as PopupNotifPermission;
+      setPopupNotifPermission(perm);
+      const savedPref = readPopupNotifPref();
+      if (perm === 'granted' && savedPref !== 'disabled') {
+        writePopupNotifPref('enabled');
+        setPopupNotifEnabledState(true);
+      } else if (perm === 'denied' || savedPref === 'disabled') {
+        setPopupNotifEnabledState(false);
+      }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => {
+            if (!cancelled) cachedSwRegistration = reg;
+          })
+          .catch(() => {
+            // Ignore SW ready failure
+          });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const importingRef = useRef<Set<string>>(new Set());
   const notifiedOrderIdsRef = useRef<Set<string>>(new Set());
@@ -545,43 +689,147 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     setIncomingNotifications([]);
   }, []);
 
-  const requestOrderNotificationPermission = useCallback(async () => {
-    if (typeof window === 'undefined') return 'unsupported' as const;
+  const setPopupNotifEnabled = useCallback(
+    (enabled: boolean) => {
+      writePopupNotifPref(enabled ? 'enabled' : 'disabled');
+      setPopupNotifEnabledState(enabled);
+      if (!enabled) {
+        if (getCapacitorPushNotifications()) {
+          setFcmPushStatus('disabled');
+        }
+        void unregisterFcmPush(user, store?.publicWebUrl);
+      } else if (user && isEmailVerified && getCapacitorPushNotifications()) {
+        void registerFcmPush(user, store?.publicWebUrl, setFcmPushStatus);
+      }
+    },
+    [user, isEmailVerified, store?.publicWebUrl]
+  );
+
+  // Keep FCM background push registered automatically while user is logged in and notifications are enabled
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified) return;
+    setFcmNotificationTapHandler((data) => {
+      if (data.sheetId && sheetsRef.current.some((s) => s.id === data.sheetId)) {
+        setActiveSheetId(data.sheetId);
+      }
+    });
+    if (!getCapacitorPushNotifications()) {
+      setFcmPushStatus('not_apk');
+      return;
+    }
+    if (!popupNotifEnabled) {
+      setFcmPushStatus('disabled');
+      return;
+    }
+    if (popupNotifPermission === 'granted') {
+      void registerFcmPush(user, store?.publicWebUrl, setFcmPushStatus);
+    }
+  }, [
+    authReady,
+    user,
+    isEmailVerified,
+    popupNotifEnabled,
+    popupNotifPermission,
+    store?.publicWebUrl,
+  ]);
+
+  const requestOrderNotificationPermission = useCallback(async (): Promise<PopupNotifPermission> => {
+    if (typeof window === 'undefined') {
+      setPopupNotifPermission('unsupported');
+      return 'unsupported';
+    }
     const nativeNotif = getCapacitorLocalNotifications();
     if (nativeNotif?.requestPermissions) {
       try {
         const res = await nativeNotif.requestPermissions();
-        return res?.display === 'granted' ? ('granted' as const) : ('denied' as const);
+        const granted = res?.display === 'granted';
+        const status: PopupNotifPermission = granted ? 'granted' : 'denied';
+        setPopupNotifPermission(status);
+        if (granted) {
+          writePopupNotifPref('enabled');
+          setPopupNotifEnabledState(true);
+          void ensureNativeNotificationChannel();
+          if (user && isEmailVerified && getCapacitorPushNotifications()) {
+            void registerFcmPush(user, store?.publicWebUrl, setFcmPushStatus);
+          }
+        }
+        return status;
       } catch {
-        return 'denied' as const;
+        setPopupNotifPermission('denied');
+        return 'denied';
       }
     }
-    if (!('Notification' in window)) return 'unsupported' as const;
-    if (Notification.permission === 'granted') return 'granted' as const;
-    if (window.self !== window.top && Notification.permission === 'denied') {
-      return 'blocked_iframe' as const;
+    if (window.self !== window.top) {
+      setPopupNotifPermission('blocked_iframe');
+      return 'blocked_iframe';
+    }
+    if (!('Notification' in window)) {
+      setPopupNotifPermission('unsupported');
+      return 'unsupported';
+    }
+    if (Notification.permission === 'granted') {
+      setPopupNotifPermission('granted');
+      writePopupNotifPref('enabled');
+      setPopupNotifEnabledState(true);
+      return 'granted';
     }
     try {
-      const result = await Notification.requestPermission();
+      const result = (await Notification.requestPermission()) as PopupNotifPermission;
+      setPopupNotifPermission(result);
+      if (result === 'granted') {
+        writePopupNotifPref('enabled');
+        setPopupNotifEnabledState(true);
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) => {
+              cachedSwRegistration = reg;
+            })
+            .catch(() => {});
+        }
+      }
       return result;
     } catch {
-      return 'denied' as const;
+      setPopupNotifPermission('denied');
+      return 'denied';
     }
-  }, []);
+  }, [user, isEmailVerified, store?.publicWebUrl]);
 
   const sendTestOrderNotification = useCallback(async () => {
     playOrderChime();
     await triggerDevicePopupNotification(
       'Tes Notifikasi Pesanan MputPos',
       'Notifikasi pesanan masuk dari link pelanggan sudah aktif di HP Anda!',
-      `mputpos-test-${Date.now()}`
+      `mputpos-test-${Date.now()}`,
+      undefined,
+      { bypassEnabledCheck: true }
     );
-  }, []);
+    if (user && isEmailVerified && getCapacitorPushNotifications()) {
+      const serverRes = await sendServerTestPush(user, store?.publicWebUrl);
+      return {
+        serverSent: serverRes.sent,
+        serverConfigured: serverRes.configured,
+      };
+    }
+    return {};
+  }, [user, isEmailVerified, store?.publicWebUrl]);
 
   const pushIncomingNotification = useCallback(
     (payload: Omit<IncomingOrderNotification, 'id' | 'createdAtMs'>) => {
       if (notifiedOrderIdsRef.current.has(payload.orderId)) return;
       notifiedOrderIdsRef.current.add(payload.orderId);
+
+      // Fire device popup & chime FIRST for lowest possible latency
+      if (popupNotifEnabledRef.current) {
+        const title = `Pesanan Baru: ${payload.customerName}`;
+        const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
+        void triggerDevicePopupNotification(
+          title,
+          body,
+          `mputpos-order-${payload.orderId}`,
+          { orderId: payload.orderId, sheetId: payload.sheetId }
+        );
+      }
+      playOrderChime();
 
       const notif: IncomingOrderNotification = {
         ...payload,
@@ -601,17 +849,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         persistBellList(next);
         return next;
       });
-
-      playOrderChime();
-
-      const title = `Pesanan Baru: ${payload.customerName}`;
-      const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
-      void triggerDevicePopupNotification(
-        title,
-        body,
-        `mputpos-order-${payload.orderId}`,
-        { orderId: payload.orderId, sheetId: payload.sheetId }
-      );
     },
     [persistBellList]
   );
@@ -1226,6 +1463,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               targetArea.name,
               BLUEPRINT_LIMITS.AREA_NAME_MAX
             );
+
+            // Notify IMMEDIATELY upon receiving publicOrder (before Firestore batch round-trip)
+            const summary = cleanItems
+              .slice(0, 2)
+              .map((it) => `${it.qty}x ${it.menuName}`)
+              .join(', ');
+            const extra =
+              cleanItems.length > 2 ? ` +${cleanItems.length - 2} menu` : '';
+            pushIncomingNotification({
+              orderId: newOrderId,
+              sheetId: targetSheet.id,
+              customerName: customerDisplayName,
+              areaName: areaDisplayName,
+              totalAmount,
+              itemSummary: `${summary}${extra}` || 'Pesanan baru',
+            });
+
             const batch = writeBatch(db);
             batch.set(doc(db, 'users', uid, 'orders', newOrderId), {
               ownerId: uid,
@@ -1248,21 +1502,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             });
             batch.delete(d.ref);
             await batch.commit();
-
-            const summary = cleanItems
-              .slice(0, 2)
-              .map((it) => `${it.qty}x ${it.menuName}`)
-              .join(', ');
-            const extra =
-              cleanItems.length > 2 ? ` +${cleanItems.length - 2} menu` : '';
-            pushIncomingNotification({
-              orderId: newOrderId,
-              sheetId: targetSheet.id,
-              customerName: customerDisplayName,
-              areaName: areaDisplayName,
-              totalAmount,
-              itemSummary: `${summary}${extra}` || 'Pesanan baru',
-            });
           } catch (err) {
             if (isQuotaExceededError(err)) {
               setQuotaError(
@@ -1333,8 +1572,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const logout = useCallback(async () => {
+    await unregisterFcmPush(user, store?.publicWebUrl);
     await signOutUser();
-  }, []);
+  }, [user, store?.publicWebUrl]);
 
   const updateStoreBranding = useCallback(
     async (storeName: string, logoUrl: string) => {
@@ -2474,6 +2714,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       markBellNotificationRead,
       markAllBellNotificationsRead,
       clearBellNotifications,
+      popupNotifPermission,
+      popupNotifEnabled,
+      fcmPushStatus,
+      setPopupNotifEnabled,
       requestOrderNotificationPermission,
       sendTestOrderNotification,
       loginWithGoogle,
@@ -2542,6 +2786,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       markBellNotificationRead,
       markAllBellNotificationsRead,
       clearBellNotifications,
+      popupNotifPermission,
+      popupNotifEnabled,
+      fcmPushStatus,
+      setPopupNotifEnabled,
       requestOrderNotificationPermission,
       sendTestOrderNotification,
       loginWithGoogle,
