@@ -1,6 +1,7 @@
 import {
   applyCors,
   getFcmConfig,
+  getFcmConfigDiagnostics,
   sendHighPriorityFcmToStore,
   verifySellerIdToken,
   type ApiRequest,
@@ -11,7 +12,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (applyCors(req, res)) return;
 
   if (req.method === 'GET') {
-    res.status(200).json({ ok: true, configured: Boolean(getFcmConfig()) });
+    res.status(200).json({
+      ok: true,
+      configured: Boolean(getFcmConfig()),
+      checks: getFcmConfigDiagnostics(),
+    });
     return;
   }
 

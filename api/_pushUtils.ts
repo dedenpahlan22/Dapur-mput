@@ -118,12 +118,32 @@ function stripWrappingQuotes(value: string): string {
     .trim();
 }
 
+export function getFcmConfigDiagnostics(): {
+  hasProjectId: boolean;
+  validProjectId: boolean;
+  hasClientEmail: boolean;
+  hasPrivateKey: boolean;
+  privateKeyHasHeader: boolean;
+} {
+  const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '').toLowerCase();
+  const clientEmail = stripWrappingQuotes(process.env.FCM_CLIENT_EMAIL || '');
+  const rawKey = stripWrappingQuotes(process.env.FCM_PRIVATE_KEY || '');
+  const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
+  return {
+    hasProjectId: Boolean(projectId),
+    validProjectId: /^[a-z0-9-]+$/.test(projectId),
+    hasClientEmail: Boolean(clientEmail),
+    hasPrivateKey: Boolean(privateKey),
+    privateKeyHasHeader: privateKey.includes('BEGIN PRIVATE KEY'),
+  };
+}
+
 export function getFcmConfig(): {
   projectId: string;
   clientEmail: string;
   privateKey: string;
 } | null {
-  const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '');
+  const projectId = stripWrappingQuotes(process.env.FCM_PROJECT_ID || '').toLowerCase();
   const clientEmail = stripWrappingQuotes(process.env.FCM_CLIENT_EMAIL || '');
   const rawKey = stripWrappingQuotes(process.env.FCM_PRIVATE_KEY || '');
   const privateKey = rawKey.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').trim();
