@@ -47,6 +47,8 @@ import {
 } from '../lib/firebase';
 import {
   getCapacitorPushNotifications,
+  hasFcmSeenOrder,
+  hasRegisteredFcmToken,
   registerFcmPush,
   sendServerTestPush,
   setFcmNotificationTapHandler,
@@ -814,22 +816,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [user, isEmailVerified, store?.publicWebUrl]);
 
   const pushIncomingNotification = useCallback(
-    (payload: Omit<IncomingOrderNotification, 'id' | 'createdAtMs'>) => {
+    (
+      payload: Omit<IncomingOrderNotification, 'id' | 'createdAtMs'>,
+      options?: { skipDevicePopup?: boolean }
+    ) => {
       if (notifiedOrderIdsRef.current.has(payload.orderId)) return;
       notifiedOrderIdsRef.current.add(payload.orderId);
 
-      // Fire device popup & chime FIRST for lowest possible latency
-      if (popupNotifEnabledRef.current) {
-        const title = `Pesanan Baru: ${payload.customerName}`;
-        const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
-        void triggerDevicePopupNotification(
-          title,
-          body,
-          `mputpos-order-${payload.orderId}`,
-          { orderId: payload.orderId, sheetId: payload.sheetId }
-        );
+      // Fire device popup & chime only when this order was NOT already pushed via FCM
+      if (!options?.skipDevicePopup) {
+        if (popupNotifEnabledRef.current) {
+          const title = `Pesanan Baru: ${payload.customerName}`;
+          const body = `${payload.itemSummary} • ${formatRp(payload.totalAmount)} (${payload.areaName})`;
+          void triggerDevicePopupNotification(
+            title,
+            body,
+            `mputpos-order-${payload.orderId}`,
+            { orderId: payload.orderId, sheetId: payload.sheetId }
+          );
+        }
+        playOrderChime();
       }
-      playOrderChime();
 
       const notif: IncomingOrderNotification = {
         ...payload,
@@ -1205,14 +1212,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
                   (data.items || []).length > 2
                     ? ` +${data.items.length - 2} menu`
                     : '';
-                pushIncomingNotification({
-                  orderId: change.doc.id,
-                  sheetId: data.sheetId,
-                  customerName: data.customerName || 'Pelanggan Online',
-                  areaName: data.areaName || 'Online',
-                  totalAmount: Number(data.totalAmount || 0),
-                  itemSummary: `${summary}${extra}` || 'Pesanan baru',
-                });
+                const rawOrderId = change.doc.id.replace(/^cust_/, '');
+                const alreadyPushedByFcm =
+                  hasFcmSeenOrder(change.doc.id) || hasFcmSeenOrder(rawOrderId);
+                pushIncomingNotification(
+                  {
+                    orderId: change.doc.id,
+                    sheetId: data.sheetId,
+                    customerName: data.customerName || 'Pelanggan Online',
+                    areaName: data.areaName || 'Online',
+                    totalAmount: Number(data.totalAmount || 0),
+                    itemSummary: `${summary}${extra}` || 'Pesanan baru',
+                  },
+                  { skipDevicePopup: alreadyPushedByFcm }
+                );
               }
             }
           }
@@ -1439,12 +1452,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!authReady || !user || !isEmailVerified || !dataReady) return;
     const uid = user.uid;
 
+    let isFirstPublicSnap = true;
     const unsubPublicOrders = onSnapshot(
       query(
         collection(db, 'storefronts', uid, 'publicOrders'),
         where('storeId', '==', uid)
       ),
       async (snap) => {
+        const wasFirstSnap = isFirstPublicSnap;
+        isFirstPublicSnap = false;
         if (snap.empty) return;
         const currentSheets = sheetsRef.current;
         const currentAreas = areasRef.current;
@@ -1511,14 +1527,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               .join(', ');
             const extra =
               cleanItems.length > 2 ? ` +${cleanItems.length - 2} menu` : '';
-            pushIncomingNotification({
-              orderId: newOrderId,
-              sheetId: targetSheet.id,
-              customerName: customerDisplayName,
-              areaName: areaDisplayName,
-              totalAmount,
-              itemSummary: `${summary}${extra}` || 'Pesanan baru',
-            });
+            const poCreatedMs = po.createdAt?.toMillis?.() ?? 0;
+            const orderAgeMs = poCreatedMs > 0 ? Date.now() - poCreatedMs : 0;
+            const alreadySeenViaFcm =
+              hasFcmSeenOrder(d.id) || hasFcmSeenOrder(newOrderId);
+            const likelyPushedWhileClosed =
+              hasRegisteredFcmToken() && (wasFirstSnap || orderAgeMs > 12_000);
+            pushIncomingNotification(
+              {
+                orderId: newOrderId,
+                sheetId: targetSheet.id,
+                customerName: customerDisplayName,
+                areaName: areaDisplayName,
+                totalAmount,
+                itemSummary: `${summary}${extra}` || 'Pesanan baru',
+              },
+              { skipDevicePopup: alreadySeenViaFcm || likelyPushedWhileClosed }
+            );
 
             const batch = writeBatch(db);
             batch.set(doc(db, 'users', uid, 'orders', newOrderId), {

@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 const DEFAULT_API_BASE = 'https://dapur-mput-orderlink.vercel.app';
 const FCM_TOKEN_STORAGE_KEY = 'mputpos_fcm_device_token';
 const FCM_REGISTERED_UID_KEY = 'mputpos_fcm_registered_uid';
+const FCM_SEEN_ORDERS_KEY = 'mputpos_fcm_seen_order_ids';
 
 export type FcmPushStatus =
   | 'registered'
@@ -39,6 +40,47 @@ export function getCapacitorPushNotifications(): CapacitorPushNotificationsPlugi
     return null;
   }
   return cap.Plugins.PushNotifications;
+}
+
+export function hasRegisteredFcmToken(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      window.localStorage.getItem(FCM_TOKEN_STORAGE_KEY) &&
+        getCapacitorPushNotifications()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readSeenFcmOrderIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(FCM_SEEN_ORDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markFcmSeenOrder(orderId?: string): void {
+  if (!orderId || typeof window === 'undefined') return;
+  try {
+    const list = readSeenFcmOrderIds();
+    if (list.includes(orderId)) return;
+    const next = [orderId, ...list].slice(0, 80);
+    window.localStorage.setItem(FCM_SEEN_ORDERS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function hasFcmSeenOrder(orderId?: string): boolean {
+  if (!orderId || typeof window === 'undefined') return false;
+  return readSeenFcmOrderIds().includes(orderId);
 }
 
 export function resolvePushApiBase(publicWebUrl?: string): string {
@@ -173,11 +215,17 @@ export async function registerFcmPush(
         onStatusChangeRef?.('missing_google_services');
       });
 
+      await push.addListener('pushNotificationReceived', (raw) => {
+        const data = (raw as { data?: { orderId?: string } })?.data || {};
+        markFcmSeenOrder(data.orderId);
+      });
+
       await push.addListener('pushNotificationActionPerformed', (raw) => {
         const notification = (raw as {
           notification?: { data?: { orderId?: string; sheetId?: string } };
         })?.notification;
         const data = notification?.data || {};
+        markFcmSeenOrder(data.orderId);
         onNotificationTapRef?.(data);
       });
     }
